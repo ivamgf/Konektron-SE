@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPolygonF
 
+from konektron.domain.stencil import is_stencil
 from konektron.domain.style import Style
 
 DEFAULT_STROKE = "#000000"
@@ -889,6 +890,11 @@ _REGISTRY: dict[str, ShapePainter] = {
 
 def painter_for(style: Style) -> ShapePainter:
     shape = style.shape
+    if is_stencil(shape):
+        # Importação tardia: ``stencils`` usa as classes deste módulo.
+        from konektron.ui.canvas.stencils import StencilPainter
+
+        return _REGISTRY.setdefault("stencil", StencilPainter())
     if style.has_name("image") or shape == "image":
         return _REGISTRY["image"]
     if shape == "rectangle" and style.has_name("text"):

@@ -43,10 +43,26 @@ visualmente desabilitado. As ligações do fluxo aparecem realçadas, com anima�
   - **DFD:** processos (Yourdon e Gane-Sarson), entidade externa, depósitos de dados, fronteira e fluxos.
   - **Ontologia:** classe/conceito, indivíduo, literal, tipo de dado, propriedades, namespace e as relações
     subClassOf, rdf:type, equivalentClass, disjointWith e domínio/imagem.
+- **Circuitos por nível de projeto**, com símbolos gravados como stencils do draw.io e pinos de conexão:
+  - **Esquemático:** passivos, fontes, medição, semicondutores, CIs e portas lógicas.
+  - **Diagrama de blocos / arquitetura:** microprocessadores de 8, 16 e 32 bits com pinagem, encapsulamentos
+    DIP, QFP e BGA, memórias, periféricos, ULA, registradores, controle e barramentos.
+  - **Layout:** máscaras do CI (poços, difusão, polissilício, metais, vias), células-padrão e placa (PCB).
+  - **Interior de um CI:** die, leadframe, fios de ouro e cortes (wire bond, flip-chip, TSV, MOSFET, FinFET).
+  - **Porta lógica CMOS:** inversor, NAND, NOR, XOR, AOI/OAI, porta de transmissão, SRAM 6T e DRAM.
+  - **Microarquitetura:** busca, decodificação, renomeação, ROB, escalonador, unidades de execução e caches.
+  - **SoC** e **die shot** (vista estilizada do die, com um modelo completo e editável).
+  - **Circuitos quânticos:** arquitetura (qubits, acopladores, criostato, controle) e circuitos lógicos
+    (portas, controles, medição, QFT, oráculos).
+
+  Ao ligar dois símbolos, o fio encosta no pino mais próximo do clique. **Ctrl+R** gira o símbolo 90°.
+  Exemplo pronto: `samples/exemplo_circuitos.drawio`.
+- **Exportação** (Ctrl+E) da página atual ou de todas em **PNG, JPG, JPEG e SVG**, com resolução de 1× a 4× e
+  fundo transparente em PNG e SVG.
 - **Banco local:** guarda os arquivos recentes, o **histórico de versões** (uma versão é salva antes de cada
   gravação e outra a cada 2 minutos com alterações) e as preferências (tema, modo de fluxo, posição da
   janela). O backup dos dados pode ser feito no próprio app.
-- **Interface moderna:** tema claro e escuro, paleta à esquerda, propriedades e fluxo à direita, avisos
+- **Interface no Konektron Design System:** cores, fonte Roboto e ícones do design system, tema claro e escuro, paleta à esquerda, propriedades e fluxo à direita, avisos
   rápidos, telas vazias com orientação, atalhos de teclado (F1 lista todos) e tarefas pesadas em segundo
   plano, sem travar a interface.
 
@@ -125,7 +141,17 @@ As migrations também podem ser rodadas pela linha de comando: `.venv\Scripts\al
 .\scripts\build.ps1     # gera dist\KonektronSE\KonektronSE.exe (pasta portátil, com ícone)
 ```
 
-Atalho na Área de Trabalho, com o ícone do app (também ao fixar na barra de tarefas):
+**Programa de instalação** (Inno Setup, baixado automaticamente na primeira vez):
+
+```powershell
+.\scripts\build_installer.ps1     # gera dist\KonektronSE-Setup-<versão>.exe
+```
+
+Ele instala só para o usuário atual (sem administrador), cria os atalhos na Área de Trabalho e no menu Iniciar,
+pode incluir o app em "Abrir com" dos arquivos `.drawio` e registra o desinstalador. Ao atualizar, o `.env` é
+mantido. O instalador não tem assinatura digital, então o SmartScreen do Windows pode mostrar um aviso.
+
+Para desenvolvimento, atalho na Área de Trabalho com o ícone do app (também ao fixar na barra de tarefas):
 `.\scripts\create_shortcut.ps1`.
 
 ## Arquitetura (orientada a objetos, MVVM)
@@ -139,6 +165,7 @@ src/konektron/
   infrastructure/  DrawioCodec (.drawio/.xml/.svg), SQLAlchemy (SQLite/PostgreSQL), Alembic, config (.env).
   ui/              PySide6: ViewModel com desfazer (QUndoStack/memento), cena e itens do diagrama
                    (Strategy de formas), paleta, painéis, tema (design tokens + QSS único).
+  assets/          Logo, ícone do app, ícones Bootstrap (MIT) e fonte Roboto (Apache 2.0).
   main.py          Composition root (injeção de dependências por construtor).
 ```
 

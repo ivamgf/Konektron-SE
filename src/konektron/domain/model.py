@@ -9,8 +9,8 @@ from __future__ import annotations
 import copy
 import itertools
 import uuid
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import Iterable, Iterator
 
 from konektron.domain.exceptions import CellNotFoundError, InvalidDiagramError
 from konektron.domain.style import Style

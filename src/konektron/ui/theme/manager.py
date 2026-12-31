@@ -9,8 +9,10 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
+from konektron.ui.icons import asset_url
 from konektron.ui.theme.tokens import FONT, tokens_for
 
+_QSS_ICONS = {"check": "check-white", "chevron": "chevron-gray", "chevron_light": "chevron-light"}
 _TOKEN = re.compile(r"\{\{(\w+)\}\}")
 
 
@@ -36,11 +38,11 @@ class ThemeManager(QObject):
 
     def apply(self, theme: str) -> None:
         self._theme = "dark" if theme == "dark" else "light"
-        tokens = self.tokens
+        tokens = self.tokens | {f"icon_{k}": asset_url(f"{v}.svg") for k, v in _QSS_ICONS.items()}
         qss = _TOKEN.sub(lambda m: tokens.get(m.group(1), m.group(0)), self._template)
         self._app.setStyle("Fusion")
         self._app.setPalette(self._palette(tokens))
-        font = QFont(FONT["family"])
+        font = QFont([str(FONT["family"]), "Segoe UI"])
         font.setPixelSize(FONT["size"])
         self._app.setFont(font)
         self._app.setStyleSheet(qss)

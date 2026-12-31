@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     from konektron.infrastructure.database import DatabaseFactory, backup_sqlite
     from konektron.infrastructure.drawio_codec import DrawioCodec
     from konektron.infrastructure.sql_repositories import SqlUnitOfWork
-    from konektron.ui.icons import app_icon
+    from konektron.ui.icons import app_icon, load_fonts
     from konektron.ui.main_window import AppContext, MainWindow
     from konektron.ui.theme.manager import ThemeManager
 
@@ -71,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName(APP_DISPLAY_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setWindowIcon(app_icon())
+    app.setAttribute(Qt.ApplicationAttribute.AA_DontShowIconsInMenus)
+    load_fonts()
     # Fontes padrão do draw.io → equivalentes do Windows.
     QFont.insertSubstitution("Helvetica", "Arial")
 

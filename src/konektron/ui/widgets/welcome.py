@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -12,14 +12,16 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from konektron.domain.repositories import RecentFile
 from konektron.infrastructure.config import APP_DISPLAY_NAME
-from konektron.ui.icons import app_icon
+from konektron.ui.icons import brand_logo
 
+LOGO_HEIGHT = 240
 _ROLE_PATH = Qt.ItemDataRole.UserRole
 
 
@@ -35,13 +37,26 @@ class WelcomePage(QWidget):
         self.setObjectName("Welcome")
 
         logo = QLabel()
-        logo.setPixmap(app_icon().pixmap(QSize(72, 72)))
+        ratio = self.devicePixelRatioF()
+        pixmap = brand_logo().scaledToHeight(round(LOGO_HEIGHT * ratio), Qt.TransformationMode.SmoothTransformation)
+        pixmap.setDevicePixelRatio(ratio)
+        logo.setPixmap(pixmap)
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo.setAccessibleName("Konektron Engineering & Design")
+        panel = QFrame()
+        panel.setObjectName("BrandPanel")
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(24, 16, 24, 16)
+        panel_layout.addWidget(logo)
         title = QLabel(APP_DISPLAY_NAME)
         title.setObjectName("HeroTitle")
-        subtitle = QLabel("Konektron · software engineering\nUML 2.2, MER, DER, BPMN, DFD e ontologias — com o fluxo de conexões em destaque.")
+        subtitle = QLabel(
+            "UML 2.2, MER, DER, BPMN, DFD e ontologias. Circuitos eletrônicos, lógicos e quânticos, "
+            "microprocessadores, SoC, layout e die shot — com o fluxo de conexões em destaque.")
+        subtitle.setWordWrap(True)
         subtitle.setObjectName("HeroSubtitle")
 
-        new_button = QPushButton("＋  Novo diagrama")
+        new_button = QPushButton("Novo diagrama")
         new_button.setProperty("primary", True)
         new_button.setToolTip("Ctrl+N")
         new_button.clicked.connect(self.newRequested)
@@ -63,6 +78,8 @@ class WelcomePage(QWidget):
             "• Clique em um elemento para ver o fluxo de objetos ligados a ele; o resto fica apagado.<br>"
             "• Arraste formas da paleta à esquerda ou clique nelas para adicionar.<br>"
             "• Para ligar: escolha uma relação na paleta, clique na origem e depois no destino.<br>"
+            "• Nos circuitos, o fio encosta no pino mais próximo do clique; Ctrl+R gira o símbolo.<br>"
+            "• Ctrl+E exporta em PNG, JPG, JPEG ou SVG.<br>"
             "• Duplo clique edita o texto. Ctrl+roda do mouse dá zoom; espaço + arrastar move a área."
         )
         tips.setWordWrap(True)
@@ -70,7 +87,7 @@ class WelcomePage(QWidget):
 
         hero = QVBoxLayout()
         hero.setSpacing(12)
-        hero.addWidget(logo)
+        hero.addWidget(panel)
         hero.addWidget(title)
         hero.addWidget(subtitle)
         hero.addSpacing(8)
@@ -83,6 +100,7 @@ class WelcomePage(QWidget):
         card.setObjectName("Card")
         recent_title = QLabel("Arquivos recentes")
         recent_title.setObjectName("SectionTitle")
+        recent_title.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.recent = QListWidget()
         self.recent.setAccessibleName("Arquivos recentes")
         self.recent.itemActivated.connect(self._open_item)
@@ -103,13 +121,13 @@ class WelcomePage(QWidget):
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(16, 16, 16, 16)
         card_layout.addWidget(recent_title)
-        card_layout.addWidget(self.empty)
+        card_layout.addWidget(self.empty, 1)
         card_layout.addWidget(self.recent, 1)
         card_layout.addLayout(recent_buttons)
-        card.setMinimumWidth(380)
+        card.setMinimumWidth(320)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(56, 48, 56, 48)
+        layout.setContentsMargins(40, 32, 40, 32)
         layout.setSpacing(40)
         layout.addLayout(hero, 3)
         layout.addWidget(card, 2)

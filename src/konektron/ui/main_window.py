@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDockWidget,
     QFileDialog,
@@ -22,7 +23,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
-    QSizePolicy,
+    QScrollArea,
     QStackedWidget,
     QTabBar,
     QTabWidget,
@@ -45,10 +46,11 @@ from konektron.domain.uml_catalog import UmlCatalog
 from konektron.infrastructure.config import APP_DISPLAY_NAME, APP_FULL_NAME, APP_VERSION, AppConfig
 from konektron.ui.canvas.scene import DiagramScene
 from konektron.ui.canvas.view import DiagramView
-from konektron.ui.icons import app_icon
+from konektron.ui.export import ExportError, export_page, page_paths
+from konektron.ui.icons import app_icon, themed_icon
 from konektron.ui.theme.manager import ThemeManager
 from konektron.ui.viewmodels.document_vm import DocumentViewModel
-from konektron.ui.widgets.dialogs import HistoryDialog, LabelDialog, NewDiagramDialog, ShortcutsDialog
+from konektron.ui.widgets.dialogs import ExportDialog, HistoryDialog, LabelDialog, NewDiagramDialog, ShortcutsDialog
 from konektron.ui.widgets.flow_panel import FlowPanel
 from konektron.ui.widgets.inspector import InspectorPanel
 from konektron.ui.widgets.palette import PaletteWidget
@@ -97,6 +99,7 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._build_toolbar()
         self._build_statusbar()
+        self._panels: dict[QDockWidget, bool] | None = None  # visibilidade guardada na tela inicial
         self.toast = Toast(self.centralWidget())
         self._wire()
         self._restore_window()
@@ -115,9 +118,10 @@ class MainWindow(QMainWindow):
         self.page_tabs.setExpanding(False)
         self.page_tabs.setMovable(False)
         self.page_tabs.setDocumentMode(True)
+        self.page_tabs.setDrawBase(False)
         self.page_tabs.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        add_page = QToolButton()
-        add_page.setText("＋")
+        add_page = self.add_page_button = QToolButton()
+        add_page.setObjectName("AddPage")
         add_page.setToolTip("Nova página")
         add_page.setAccessibleName("Nova página")
         add_page.clicked.connect(lambda: self.vm.add_page())
@@ -144,7 +148,11 @@ class MainWindow(QMainWindow):
         editor_layout.addWidget(tabs_host)
 
         self.stack = QStackedWidget()
-        self.stack.addWidget(self.welcome)
+        self.welcome_scroll = QScrollArea()  # em janelas pequenas a tela inicial rola
+        self.welcome_scroll.setWidgetResizable(True)
+        self.welcome_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.welcome_scroll.setWidget(self.welcome)
+        self.stack.addWidget(self.welcome_scroll)
         self.stack.addWidget(editor)
         self.editor = editor
         self.setCentralWidget(self.stack)
@@ -186,11 +194,12 @@ class MainWindow(QMainWindow):
     def _build_actions(self) -> None:
         vm = self.vm
         sel = lambda: list(vm.selection)  # noqa: E731
-        self.a_new = self._act("Novo diagrama…", self.new_document, QKeySequence.StandardKey.New, "Novo diagrama (UML, MER, DER, BPMN, DFD, ontologia)")
+        self.a_new = self._act("Novo diagrama…", self.new_document, QKeySequence.StandardKey.New, "Novo diagrama (UML, dados, processos, ontologia e circuitos)")
         self.a_open = self._act("Abrir…", self.open_dialog, QKeySequence.StandardKey.Open, "Abrir arquivo draw.io")
         self.a_sample = self._act("Abrir exemplo", self.open_sample)
         self.a_save = self._act("Salvar", self.save, QKeySequence.StandardKey.Save)
         self.a_save_as = self._act("Salvar como…", self.save_as, "Ctrl+Shift+S")
+        self.a_export = self._act("Exportar…", self.export_dialog, "Ctrl+E", "Exportar como PNG, JPG, JPEG ou SVG")
         self.a_history = self._act("Histórico de versões…", self.show_history, "Ctrl+H")
         self.a_snapshot = self._act("Guardar versão agora", self.manual_snapshot)
         self.a_backup = self._act("Fazer backup dos dados do app…", self.backup_database)
@@ -211,6 +220,7 @@ class MainWindow(QMainWindow):
         self.a_add_attr = self._act("Adicionar atributo", lambda: self._add_member(False))
         self.a_add_op = self._act("Adicionar método", lambda: self._add_member(True))
         self.a_reverse = self._act("Inverter direção da ligação", lambda: vm.reverse_edges(sel()))
+        self.a_rotate = self._act("Girar 90°", lambda: vm.rotate(sel()), "Ctrl+R", "Girar símbolo de circuito 90°")
         self.a_escape = self._act("Cancelar", self.escape, "Esc")
         self.view.addAction(self.a_escape)
         self.a_escape.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -246,7 +256,7 @@ class MainWindow(QMainWindow):
         m_file.addActions([self.a_new, self.a_open, self.a_sample])
         self.m_recent = m_file.addMenu("Abrir recente")
         m_file.addSeparator()
-        m_file.addActions([self.a_save, self.a_save_as])
+        m_file.addActions([self.a_save, self.a_save_as, self.a_export])
         m_file.addSeparator()
         m_file.addActions([self.a_history, self.a_snapshot, self.a_backup])
         m_file.addSeparator()
@@ -257,7 +267,7 @@ class MainWindow(QMainWindow):
         m_edit.addSeparator()
         m_edit.addActions([self.a_edit_label, self.a_duplicate, self.a_delete, self.a_select_all, self.a_find])
         m_edit.addSeparator()
-        m_edit.addActions([self.a_add_attr, self.a_add_op, self.a_reverse])
+        m_edit.addActions([self.a_add_attr, self.a_add_op, self.a_reverse, self.a_rotate])
         m_edit.addSeparator()
         m_edit.addActions([self.a_front, self.a_back])
 
@@ -284,11 +294,20 @@ class MainWindow(QMainWindow):
         tb = self.addToolBar("Principal")
         tb.setObjectName("MainToolbar")
         tb.setMovable(False)
-        title = QLabel(f"◆ {APP_DISPLAY_NAME}")
+        tb.setIconSize(QSize(18, 18))
+        brand = QLabel()
+        brand.setObjectName("AppMark")
+        brand.setPixmap(app_icon().pixmap(QSize(26, 26)))
+        title = QLabel(APP_DISPLAY_NAME)
         title.setObjectName("AppTitle")
-        title.setProperty("accent", True)
+        tb.addWidget(brand)
         tb.addWidget(title)
-        tb.addActions([self.a_new, self.a_open, self.a_save])
+        for action, text in ((self.a_new, "Novo"), (self.a_open, "Abrir"), (self.a_save, "Salvar"),
+                             (self.a_export, "Exportar"), (self.a_flow, "Destacar fluxo")):
+            action.setIconText(f" {text}")  # o espaço afasta o texto do ícone
+            if action is self.a_flow:
+                continue
+            tb.addAction(action)
         tb.addSeparator()
         tb.addActions([self.a_undo, self.a_redo])
         tb.addSeparator()
@@ -310,16 +329,49 @@ class MainWindow(QMainWindow):
         self.flow_combo.setCurrentIndex(self.flow_combo.findData(self.vm.flow_mode.value))
         self.flow_combo.activated.connect(lambda _i: self._set_flow_mode(FlowMode(self.flow_combo.currentData())))
         tb.addWidget(self.flow_combo)
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        tb.addWidget(spacer)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Localizar elemento (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(240)
+        self.search.setAccessibleName("Localizar elemento no diagrama")
         self.search.returnPressed.connect(self.find_next)
-        tb.addWidget(self.search)
-        tb.addAction(self.a_theme)
+        self.a_palette = self.palette_dock.toggleViewAction()
+        self.a_palette.setToolTip("Mostrar ou ocultar a paleta")
+        self.a_details = self.inspector_dock.toggleViewAction()
+        self.a_details.setToolTip("Mostrar ou ocultar os detalhes")
+        corner = QWidget()  # à direita do menu: libera espaço na barra principal
+        corner.setObjectName("CornerBar")
+        row = QHBoxLayout(corner)
+        row.setContentsMargins(0, 3, 12, 3)
+        row.setSpacing(2)
+        row.addWidget(self.search)
+        for action in (self.a_palette, self.a_details, self.a_theme):
+            button = QToolButton()
+            button.setDefaultAction(action)
+            button.setAccessibleName(action.text())
+            button.setIconSize(QSize(16, 16))
+            row.addWidget(button)
+        self.menuBar().setCornerWidget(corner, Qt.Corner.TopRightCorner)
+        for action in (self.a_new, self.a_open, self.a_save, self.a_export, self.a_flow):
+            button = tb.widgetForAction(action)
+            if isinstance(button, QToolButton):
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._apply_icons()
+
+    def _apply_icons(self) -> None:
+        """Ícones do design system na cor do cabeçalho."""
+        tokens = self.ctx.theme.tokens
+        names = {
+            self.a_new: "file-earmark-plus", self.a_open: "folder2-open", self.a_save: "save",
+            self.a_export: "download", self.a_undo: "arrow-counterclockwise", self.a_redo: "arrow-clockwise",
+            self.a_duplicate: "files", self.a_delete: "trash", self.a_zoom_out: "zoom-out",
+            self.a_zoom_in: "zoom-in", self.a_fit: "aspect-ratio", self.a_flow: "share",
+            self.a_palette: "layout-sidebar", self.a_details: "layout-sidebar-reverse",
+            self.a_theme: "sun" if self.ctx.theme.theme == "dark" else "moon",
+        }
+        for action, name in names.items():
+            action.setIcon(themed_icon(name, tokens["header_text"], tokens["header_disabled"]))
+        self.add_page_button.setIcon(themed_icon("plus-lg", tokens["text_muted"], tokens["text_disabled"]))
 
     def _build_statusbar(self) -> None:
         status = self.statusBar()
@@ -388,6 +440,7 @@ class MainWindow(QMainWindow):
     def _on_document_replaced(self) -> None:
         if self.vm.has_document:
             self.stack.setCurrentWidget(self.editor)
+            self._show_panels()
             QTimer.singleShot(0, self.view.fit_content)
         else:
             self._show_welcome()
@@ -478,14 +531,29 @@ class MainWindow(QMainWindow):
 
     def _on_theme_changed(self, theme: str) -> None:
         self.scene.set_tokens(self.ctx.theme.tokens)
+        self.palette.set_tokens(self.ctx.theme.tokens)
+        self._apply_icons()
         self.a_theme.blockSignals(True)
         self.a_theme.setChecked(theme == "dark")
         self.a_theme.blockSignals(False)
 
     # ================================================================== estado visual
     def _show_welcome(self) -> None:
-        self.stack.setCurrentWidget(self.welcome)
+        """Tela inicial sem os painéis (não há o que editar); eles voltam ao abrir um diagrama."""
+        if self._panels is None:
+            docks = (self.palette_dock, self.inspector_dock)
+            self._panels = {dock: not dock.isHidden() for dock in docks}
+            for dock in docks:
+                dock.hide()
+                dock.toggleViewAction().setEnabled(False)
+        self.stack.setCurrentWidget(self.welcome_scroll)
         self.refresh_recent()
+
+    def _show_panels(self) -> None:
+        for dock, visible in (self._panels or {}).items():
+            dock.setVisible(visible)
+            dock.toggleViewAction().setEnabled(True)
+        self._panels = None
 
     def _update_title(self) -> None:
         if not self.vm.has_document:
@@ -498,7 +566,7 @@ class MainWindow(QMainWindow):
         has_doc = self.vm.has_document
         has_sel = bool(self.vm.selection)
         single = len(self.vm.selection) == 1
-        for action in (self.a_save, self.a_save_as, self.a_history, self.a_snapshot, self.a_close,
+        for action in (self.a_save, self.a_save_as, self.a_export, self.a_history, self.a_snapshot, self.a_close,
                        self.a_select_all, self.a_find, self.a_zoom_in, self.a_zoom_out, self.a_zoom_reset,
                        self.a_fit, self.a_new_page, self.a_rename_page, self.a_delete_page):
             action.setEnabled(has_doc)
@@ -514,6 +582,7 @@ class MainWindow(QMainWindow):
         self.a_add_attr.setEnabled(is_class)
         self.a_add_op.setEnabled(is_class)
         self.a_reverse.setEnabled(any(c is not None and c.edge for c in map(self.vm.cell, self.vm.selection)))
+        self.a_rotate.setEnabled(has_doc and self.vm.can_rotate(self.vm.selection))
         self.a_delete_page.setEnabled(has_doc and self.vm.document is not None and len(self.vm.document.pages) > 1)
         self.a_backup.setEnabled(self.ctx.backup.available)
 
@@ -652,6 +721,60 @@ class MainWindow(QMainWindow):
                 return False
         run_async(lambda: self.ctx.documents.save(document, path, key), done, failed)
         return True
+
+    def export_dialog(self) -> None:
+        document = self.vm.document
+        if document is None or self.vm.page is None:
+            return
+        dialog = ExportDialog(len(document.pages), self)
+        if dialog.exec() != ExportDialog.DialogCode.Accepted:
+            return
+        options, all_pages = dialog.options(), dialog.all_pages()
+        extension = options.format.value
+        name = self.vm.display_name
+        for suffix in (".svg", ".drawio", ".xml", ".dio"):
+            name = name.removesuffix(suffix)
+        start = Path(self.ctx.settings.get(SettingsService.LAST_DIR, str(Path.home()))) / f"{name}.{extension}"
+        path_str, _ = QFileDialog.getSaveFileName(self, "Exportar diagrama", str(start),
+                                                  f"{options.format.label} (*.{extension})")
+        if not path_str:
+            return
+        path = Path(path_str)
+        if path.suffix.lower() != f".{extension}":
+            path = path.with_name(f"{path.name}.{extension}")
+            if path.exists() and not self._confirm_overwrite([path]):
+                return
+        targets = [(path, self.vm.page)]
+        if all_pages:
+            pages = [page for page in document.pages if not page.is_empty()]
+            targets = list(zip(page_paths(path, [p.name for p in pages]), pages, strict=True))
+            existing = [target for target, _page in targets if target.exists()]
+            if existing and not self._confirm_overwrite(existing):
+                return
+        self.ctx.settings.set(SettingsService.LAST_DIR, str(path.parent))
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            for target, page in targets:
+                export_page(page, target, options, self.ctx.theme.tokens)
+        except (ExportError, OSError) as exc:
+            log.warning("Falha ao exportar: %s", exc)
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Não foi possível exportar", str(exc))
+            return
+        QApplication.restoreOverrideCursor()
+        if not targets:
+            self.toast.show_message("Todas as páginas estão vazias: não há o que exportar.", "info")
+        elif len(targets) == 1:
+            self.toast.show_message(f"Exportado: {targets[0][0].name}", "success")
+        else:
+            self.toast.show_message(f"{len(targets)} páginas exportadas em {path.parent}", "success")
+
+    def _confirm_overwrite(self, paths: list[Path]) -> bool:
+        names = "\n".join(p.name for p in paths[:8]) + ("\n…" if len(paths) > 8 else "")
+        answer = QMessageBox.question(
+            self, "Substituir arquivos", f"Estes arquivos já existem e serão substituídos:\n\n{names}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
 
     def close_document(self) -> None:
         if self.maybe_save():
@@ -831,6 +954,8 @@ class MainWindow(QMainWindow):
                 menu.addSeparator()
             if self.a_reverse.isEnabled():
                 menu.addAction(self.a_reverse)
+            if self.a_rotate.isEnabled():
+                menu.addAction(self.a_rotate)
             menu.addAction(self.a_front)
             menu.addAction(self.a_back)
             menu.addSeparator()
@@ -858,6 +983,7 @@ class MainWindow(QMainWindow):
         if not self.maybe_save():
             event.ignore()
             return
+        self._show_panels()  # para guardar o estado certo dos painéis
         try:
             self.ctx.settings.set(SettingsService.WINDOW_GEOMETRY,
                                   base64.b64encode(bytes(self.saveGeometry().data())).decode("ascii"))
@@ -873,7 +999,7 @@ class MainWindow(QMainWindow):
             f"Sobre o {APP_DISPLAY_NAME}",
             f"<h3>{APP_DISPLAY_NAME} {APP_VERSION}</h3>"
             f"<p>{APP_FULL_NAME}</p>"
-            "<p>Abre e edita diagramas do draw.io e cria diagramas UML 2.2, destacando o fluxo de "
-            "objetos conectados ao elemento selecionado.</p>"
+            "<p>Abre e edita diagramas do draw.io e cria diagramas UML 2.2, de dados, de processos e de "
+            "circuitos, destacando o fluxo de objetos conectados ao elemento selecionado.</p>"
             f"<p><b>Banco de dados:</b> {self.ctx.config.describe_database()}</p>",
         )

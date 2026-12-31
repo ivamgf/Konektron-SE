@@ -33,6 +33,7 @@ if ($Test) {
     exit $LASTEXITCODE
 }
 Write-Host "Abrindo o Konektron SE... (feche a janela do app para voltar ao PowerShell)" -ForegroundColor Cyan
+$env:PYTHONPATH = Join-Path (Split-Path -Parent $PSScriptRoot) "src"  # sempre o código deste repositório
 & $python -m konektron @Files 2>&1 | ForEach-Object { "$_" }
 if ($LASTEXITCODE -ne 0) {
     Write-Host "O Konektron SE fechou com erro (código $LASTEXITCODE). Log: $env:LOCALAPPDATA\KonektronSE\Logs\konektron.log" -ForegroundColor Red

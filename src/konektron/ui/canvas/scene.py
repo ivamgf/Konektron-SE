@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import (
     QGraphicsItem,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from konektron.domain.flow import FlowResult, is_compartment_owner
 from konektron.domain.model import Cell, DiagramPage
+from konektron.domain.stencil import Pin, oriented, pins_of
 from konektron.ui.canvas.items import CellItem, EdgeItem, EdgeLabelItem, FlowState, VertexItem
 from konektron.ui.canvas.routing import Terminal, compute_route
 
@@ -26,7 +27,7 @@ class DiagramScene(QGraphicsScene):
     itemsMoved = Signal(object)  # {cell_id: (dx, dy)}
     itemResized = Signal(str, QRectF)
     editLabelRequested = Signal(str)
-    connectRequested = Signal(str, str)
+    connectRequested = Signal(str, str, object)  # origem, destino, pinos {"exitX": ...}
     connectModeChanged = Signal(bool)
     paletteDropped = Signal(str, QPointF)
 
@@ -47,6 +48,7 @@ class DiagramScene(QGraphicsScene):
         self._press_positions: dict[str, QPointF] = {}
         self._connect_active = False
         self._connect_source: str | None = None
+        self._connect_pin: Pin | None = None
         self._connect_line: QGraphicsLineItem | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(50)
@@ -177,7 +179,7 @@ class DiagramScene(QGraphicsScene):
             perimeter = "lifeline"
         elif style.get("perimeter") == "orthogonalPerimeter":
             perimeter = "orthogonal"
-        return Terminal(item.scene_rect(), item.outline(), perimeter)
+        return Terminal(item.scene_rect(), item.outline(), perimeter, style if pins_of(style) else None)
 
     def route_for(self, cell: Cell) -> list[QPointF]:
         page = self.page
@@ -295,17 +297,34 @@ class DiagramScene(QGraphicsScene):
         self._connect_active = True
         self.clearSelection()
         self.connectModeChanged.emit(True)
+        self.update()  # mostra os pinos
 
     def cancel_connect(self) -> None:
         was_active = self._connect_active
         self._connect_active = False
         self._connect_source = None
+        self._connect_pin = None
         if self._connect_line is not None:
             if self._connect_line.scene() is self:
                 self.removeItem(self._connect_line)
             self._connect_line = None
         if was_active:
             self.connectModeChanged.emit(False)
+            self.update()
+
+    @staticmethod
+    def nearest_pin(item: VertexItem, pos: QPointF) -> tuple[Pin | None, QPointF]:
+        """Pino mais próximo do clique (e onde ele está na cena); sem pinos, o centro."""
+        rect = item.scene_rect()
+        best: tuple[Pin | None, QPointF] = (None, rect.center())
+        distance = float("inf")
+        for pin in pins_of(item.style):
+            x, y = oriented(*pin, item.style)
+            point = QPointF(rect.left() + rect.width() * x, rect.top() + rect.height() * y)
+            gap = QLineF(point, pos).length()
+            if gap < distance:
+                best, distance = (pin, point), gap
+        return best
 
     def vertex_at(self, pos: QPointF) -> VertexItem | None:
         for item in self.items(pos, Qt.ItemSelectionMode.IntersectsItemShape, Qt.SortOrder.DescendingOrder):
@@ -323,7 +342,7 @@ class DiagramScene(QGraphicsScene):
             if self._connect_source is None:
                 if target is not None:
                     self._connect_source = target.cell_id
-                    center = target.scene_rect().center()
+                    self._connect_pin, center = self.nearest_pin(target, event.scenePos())
                     line = QGraphicsLineItem(center.x(), center.y(), event.scenePos().x(), event.scenePos().y())
                     pen = QPen(QColor(self.tokens["accent"]), 2, Qt.PenStyle.DashLine)
                     pen.setCosmetic(True)
@@ -333,8 +352,14 @@ class DiagramScene(QGraphicsScene):
                     self._connect_line = line
             elif target is not None:
                 source = self._connect_source
+                ports: dict[str, str] = {}
+                for prefix, pin in (("exit", self._connect_pin),
+                                    ("entry", self.nearest_pin(target, event.scenePos())[0])):
+                    if pin is not None:
+                        ports |= {f"{prefix}X": f"{pin[0]:.4g}", f"{prefix}Y": f"{pin[1]:.4g}", f"{prefix}Dx": "0",
+                                  f"{prefix}Dy": "0", f"{prefix}Perimeter": "0"}
                 self.cancel_connect()
-                self.connectRequested.emit(source, target.cell_id)
+                self.connectRequested.emit(source, target.cell_id, ports)
             event.accept()
             return
         if self._connect_active and event.button() == Qt.MouseButton.RightButton:
