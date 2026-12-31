@@ -82,6 +82,18 @@ class DocumentService:
         read_only = path.name.lower().endswith(".svg")
         return OpenedDocument(document, path, document_key_for(path), read_only)
 
+    def open_many(self, paths: list[Path]) -> tuple[list[OpenedDocument], list[tuple[Path, Exception]]]:
+        """Abre vários arquivos. Um arquivo com problema não impede os outros de abrir."""
+        opened: list[OpenedDocument] = []
+        failures: list[tuple[Path, Exception]] = []
+        for path in paths:
+            try:
+                opened.append(self.open(path))
+            except Exception as exc:  # noqa: BLE001 - informado ao usuário junto com os demais
+                log.warning("Não foi possível abrir %s", path, exc_info=True)
+                failures.append((path, exc))
+        return opened, failures
+
     def save(self, document: DiagramDocument, path: Path, document_key: str) -> str:
         """Salva o documento. Antes de sobrescrever, guarda a versão anterior no histórico.
 

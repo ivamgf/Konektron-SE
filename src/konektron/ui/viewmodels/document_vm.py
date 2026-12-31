@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import os
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QUndoCommand, QUndoStack
+from PySide6.QtGui import QUndoCommand, QUndoGroup, QUndoStack
 
 from konektron.application.services import OpenedDocument
 from konektron.domain.exceptions import KonektronError
@@ -22,6 +24,41 @@ from konektron.ui.canvas.labels import plain_text
 
 T = TypeVar("T")
 EDGE_TYPE_KEYS = ("endArrow", "endFill", "endSize", "startArrow", "startFill", "startSize", "dashed")
+
+
+def _new_undo_stack() -> QUndoStack:
+    stack = QUndoStack()
+    stack.setUndoLimit(200)
+    return stack
+
+
+@dataclass(eq=False, slots=True)
+class DocumentSession:
+    """Um documento aberto (uma aba), com a própria página, seleção e histórico de desfazer."""
+
+    document: DiagramDocument | None = None
+    path: Path | None = None
+    document_key: str = ""
+    read_only_format: bool = False
+    extra_dirty: bool = False  # mudanças fora do desfazer (ex.: páginas)
+    untitled_number: int = 1
+    page_index: int = 0
+    selection: list[str] = field(default_factory=list)
+    undo_stack: QUndoStack = field(default_factory=_new_undo_stack)
+
+    @property
+    def is_dirty(self) -> bool:
+        return self.document is not None and (not self.undo_stack.isClean() or self.extra_dirty)
+
+    @property
+    def display_name(self) -> str:
+        if self.path is not None:
+            return self.path.name
+        return "Sem título" if self.untitled_number == 1 else f"Sem título {self.untitled_number}"
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    return os.path.normcase(a.resolve()) == os.path.normcase(b.resolve())
 
 
 class PageEditCommand(QUndoCommand):
@@ -57,7 +94,10 @@ class PageEditCommand(QUndoCommand):
 
 
 class DocumentViewModel(QObject):
+    """Documentos abertos; as propriedades e a edição valem para o documento ativo (``session``)."""
+
     documentReplaced = Signal()
+    sessionsChanged = Signal()  # abriu, fechou, trocou ou renomeou um documento
     pagesChanged = Signal()
     currentPageChanged = Signal(int)
     modelChanged = Signal()
@@ -70,23 +110,53 @@ class DocumentViewModel(QObject):
     def __init__(self, catalog: UmlCatalog, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.catalog = catalog
-        self.undo_stack = QUndoStack(self)
-        self.undo_stack.setUndoLimit(200)
-        self.undo_stack.cleanChanged.connect(lambda _clean: self.dirtyChanged.emit(self.is_dirty))
-        self.document: DiagramDocument | None = None
-        self.path: Path | None = None
-        self.document_key = ""
-        self.read_only_format = False
-        self.page_index = 0
-        self.selection: list[str] = []
+        self.sessions: list[DocumentSession] = []
+        self.session = DocumentSession()  # vazia enquanto não há documento aberto
+        self.undo_group = QUndoGroup(self)
+        self.undo_group.cleanChanged.connect(lambda _clean: self.dirtyChanged.emit(self.is_dirty))
         self.flow_mode = FlowMode.DIRECTED
         self.flow_enabled = True
         self.flow: FlowResult | None = None
         self.connect_entry: PaletteEntry | None = None
-        self._extra_dirty = False
         self._analyzer: FlowAnalyzer | None = None
 
     # ================================================================== estado
+    @property
+    def document(self) -> DiagramDocument | None:
+        return self.session.document
+
+    @property
+    def path(self) -> Path | None:
+        return self.session.path
+
+    @property
+    def document_key(self) -> str:
+        return self.session.document_key
+
+    @property
+    def read_only_format(self) -> bool:
+        return self.session.read_only_format
+
+    @property
+    def undo_stack(self) -> QUndoStack:
+        return self.session.undo_stack
+
+    @property
+    def page_index(self) -> int:
+        return self.session.page_index
+
+    @page_index.setter
+    def page_index(self, index: int) -> None:
+        self.session.page_index = index
+
+    @property
+    def selection(self) -> list[str]:
+        return self.session.selection
+
+    @selection.setter
+    def selection(self, ids: list[str]) -> None:
+        self.session.selection = ids
+
     @property
     def has_document(self) -> bool:
         return self.document is not None
@@ -99,60 +169,96 @@ class DocumentViewModel(QObject):
 
     @property
     def is_dirty(self) -> bool:
-        return self.document is not None and (not self.undo_stack.isClean() or self._extra_dirty)
+        return self.session.is_dirty
 
     @property
     def display_name(self) -> str:
-        if self.path is not None:
-            return self.path.name
-        return "Sem título"
+        return self.session.display_name
 
-    def load(self, opened: OpenedDocument, *, dirty: bool = False) -> None:
-        self.document = opened.document
-        self.path = opened.path
-        self.document_key = opened.document_key
-        self.read_only_format = opened.read_only_format
-        self.page_index = 0
+    def load(self, opened: OpenedDocument, *, dirty: bool = False, activate: bool = True) -> DocumentSession:
+        """Abre o documento em uma nova aba."""
+        session = DocumentSession(opened.document, opened.path, opened.document_key, opened.read_only_format, dirty)
+        if session.path is None:
+            used = {s.untitled_number for s in self.sessions if s.path is None}
+            session.untitled_number = next(n for n in range(1, len(used) + 2) if n not in used)
+        self.sessions.append(session)
+        self.undo_group.addStack(session.undo_stack)
+        if activate:
+            self.activate(session)
+        else:
+            self.sessionsChanged.emit()
+        return session
+
+    def activate(self, session: DocumentSession) -> None:
+        """Mostra outro documento aberto, com a página e a seleção em que ele estava."""
+        if session is self.session or session not in self.sessions:
+            return
+        self.cancel_connect()
+        self.session = session
+        self.undo_group.setActiveStack(session.undo_stack)
+        self._refresh_all()
+
+    def session_for(self, path: Path) -> DocumentSession | None:
+        return next((s for s in self.sessions if s.path is not None and _same_path(s.path, path)), None)
+
+    def _refresh_all(self) -> None:
+        selection = list(self.selection)
         self.selection = []
         self.flow = None
         self._analyzer = None
-        self.undo_stack.clear()
-        self.undo_stack.setClean()
-        self._extra_dirty = dirty
-        self.cancel_connect()
         self.documentReplaced.emit()
         self.pagesChanged.emit()
-        self.currentPageChanged.emit(0)
+        self.currentPageChanged.emit(self.page_index)
         self.modelChanged.emit()
-        self.selectionChanged.emit([])
-        self.flowChanged.emit(None)
+        self.select(selection)
         self.dirtyChanged.emit(self.is_dirty)
+        self.sessionsChanged.emit()
 
     def close_document(self) -> None:
-        self.document = None
-        self.path = None
-        self.selection = []
+        """Fecha o documento ativo e mostra o vizinho, se houver."""
+        if self.session not in self.sessions:
+            return
+        closed = self.session
+        index = self.sessions.index(closed)
+        self.sessions.remove(closed)
+        if self.sessions:
+            self.activate(self.sessions[min(index, len(self.sessions) - 1)])
+            self.undo_group.removeStack(closed.undo_stack)
+            return
+        self.cancel_connect()
+        self.session = DocumentSession()
+        self.undo_group.removeStack(closed.undo_stack)
         self.flow = None
-        self.undo_stack.clear()
-        self._extra_dirty = False
+        self._analyzer = None
         self.documentReplaced.emit()
         self.dirtyChanged.emit(False)
+        self.sessionsChanged.emit()
 
     def replace_content(self, document: DiagramDocument) -> None:
         """Troca o conteúdo (ex.: restaurar versão) mantendo caminho e chave."""
-        opened = OpenedDocument(document, self.path, self.document_key, self.read_only_format)
-        self.load(opened, dirty=True)
+        self.cancel_connect()
+        self.session.document = document
+        self.session.page_index = 0
+        self.session.selection = []
+        self.session.undo_stack.clear()
+        self.session.extra_dirty = True
+        self._refresh_all()
 
-    def mark_saved(self, path: Path, document_key: str) -> None:
-        self.path = path
-        self.document_key = document_key
-        self.read_only_format = False
-        self._extra_dirty = False
-        self.undo_stack.setClean()
-        self.dirtyChanged.emit(False)
+    def mark_saved(self, path: Path, document_key: str, session: DocumentSession | None = None,
+                   *, clean: bool = True) -> None:
+        """``clean=False``: houve edição durante o salvamento; o documento continua modificado."""
+        session = session or self.session
+        session.path = path
+        session.document_key = document_key
+        session.read_only_format = False
+        if clean:
+            session.extra_dirty = False
+            session.undo_stack.setClean()
+        self.dirtyChanged.emit(self.is_dirty)
+        self.sessionsChanged.emit()
 
     def _touch(self) -> None:
-        self._extra_dirty = True
+        self.session.extra_dirty = True
         self.dirtyChanged.emit(True)
 
     # ================================================================== páginas

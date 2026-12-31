@@ -117,3 +117,13 @@ def test_move_and_resize_commands(window) -> None:  # type: ignore[no-untyped-de
     assert window.vm.cell(cell_id).geometry.x == before + 25
     window.vm.resize(cell_id, 0, 0, 200, 90)
     assert window.vm.cell(cell_id).geometry.width == 200
+
+
+def test_corner_bar_survives_and_theme_changes(window) -> None:  # type: ignore[no-untyped-def]
+    window.open_sample()
+    assert window.menuBar().cornerWidget() is window.corner_bar
+    assert window.search.isVisible()
+    window.a_theme.trigger()  # refaz os ícones de todos os botões
+    assert window.ctx.theme.theme == "dark"
+    window.a_palette.trigger()
+    assert window.palette_dock.isHidden()

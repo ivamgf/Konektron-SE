@@ -248,7 +248,10 @@ class ExportDialog(QDialog):
 
 SHORTCUTS = [
     ("Ctrl+N", "Novo diagrama"),
-    ("Ctrl+O", "Abrir arquivo"),
+    ("Ctrl+O", "Abrir um ou vários arquivos"),
+    ("Ctrl+I", "Importar um ou vários arquivos XML"),
+    ("Ctrl+Tab / Ctrl+Shift+Tab", "Próximo diagrama / anterior"),
+    ("Ctrl+W", "Fechar o diagrama atual"),
     ("Ctrl+S / Ctrl+Shift+S", "Salvar / Salvar como"),
     ("Ctrl+E", "Exportar como PNG, JPG, JPEG ou SVG"),
     ("Ctrl+R", "Girar símbolo de circuito 90°"),

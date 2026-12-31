@@ -10,6 +10,10 @@ visualmente desabilitado. As ligações do fluxo aparecem realçadas, com anima�
 - **draw.io no formato original:** abre `.drawio`, `.xml` e `.drawio.svg`, com várias páginas, páginas
   compactadas, `UserObject`/`object` e propriedades personalizadas. Salva em `.drawio` (XML) sem perder os
   atributos que não foram editados, e o arquivo continua abrindo normalmente no draw.io.
+- **Vários arquivos ao mesmo tempo:** em *Abrir* (Ctrl+O) ou *Importar XML* (Ctrl+I), selecione um ou mais
+  arquivos, ou arraste-os para a janela. Cada um abre em uma aba, com o próprio desfazer; Ctrl+Tab alterna
+  entre elas. Se algum arquivo tiver problema, os outros abrem e o app informa qual falhou. O XML precisa ser
+  do draw.io (`mxfile` ou `mxGraphModel`).
 - **Desenho dinâmico:** as formas são redesenhadas pelo próprio app. Isso inclui retângulos, elipses, losangos,
   classes com compartimentos, pacotes, notas, atores, linhas de vida, molduras, componentes, nós, bancos de
   dados, estados inicial e final, entre outras. Ligações retas e ortogonais usam pontas de seta UML (herança,

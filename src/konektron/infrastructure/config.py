@@ -13,7 +13,7 @@ from platformdirs import user_data_dir, user_log_dir
 APP_NAME = "KonektronSE"
 APP_DISPLAY_NAME = "Konektron SE"
 APP_FULL_NAME = "Konektron - software engineering"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 
 @dataclass(frozen=True, slots=True)
