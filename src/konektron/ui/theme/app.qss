@@ -65,6 +65,7 @@ QTabBar::tab {
 }
 QTabBar::tab:selected { color: {{text}}; background: {{surface}}; border-color: {{border}}; border-bottom-color: {{surface}}; }
 QTabBar::tab:hover:!selected { background: {{surface_hover}}; }
+QTabBar#DocumentTabs { background: {{surface_hover}}; }
 QTabBar#PageTabs { background: {{surface}}; }
 QTabBar#PageTabs::tab {
     padding: 6px 16px;

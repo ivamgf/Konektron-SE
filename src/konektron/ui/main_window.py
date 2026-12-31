@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtCore import QByteArray, QEvent, QMimeData, QObject, QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -49,7 +49,7 @@ from konektron.ui.canvas.view import DiagramView
 from konektron.ui.export import ExportError, export_page, page_paths
 from konektron.ui.icons import app_icon, themed_icon
 from konektron.ui.theme.manager import ThemeManager
-from konektron.ui.viewmodels.document_vm import DocumentViewModel
+from konektron.ui.viewmodels.document_vm import DocumentSession, DocumentViewModel
 from konektron.ui.widgets.dialogs import ExportDialog, HistoryDialog, LabelDialog, NewDiagramDialog, ShortcutsDialog
 from konektron.ui.widgets.flow_panel import FlowPanel
 from konektron.ui.widgets.inspector import InspectorPanel
@@ -62,6 +62,7 @@ log = logging.getLogger(__name__)
 QUEUED = Qt.ConnectionType.QueuedConnection
 AUTOSAVE_MS = 120_000
 FILE_FILTER = "Diagramas draw.io (*.drawio *.xml *.dio *.svg);;Todos os arquivos (*)"
+XML_FILTER = "Arquivos XML do draw.io (*.xml);;Diagramas draw.io (*.drawio *.xml *.dio *.svg)"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +86,7 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(app_icon())
         self.resize(1440, 900)
         self.setDockNestingEnabled(True)
+        self.setAcceptDrops(True)  # arquivos arrastados do Explorer
 
         self.scene = DiagramScene(ctx.theme.tokens, self)
         self.view = DiagramView(self.scene)
@@ -113,6 +115,14 @@ class MainWindow(QMainWindow):
 
     # ================================================================== construção
     def _build_central(self) -> None:
+        self.document_tabs = QTabBar()
+        self.document_tabs.setObjectName("DocumentTabs")
+        self.document_tabs.setAccessibleName("Diagramas abertos")
+        self.document_tabs.setExpanding(False)
+        self.document_tabs.setTabsClosable(True)
+        self.document_tabs.setDrawBase(False)
+        self.document_tabs.setElideMode(Qt.TextElideMode.ElideMiddle)
+
         self.page_tabs = QTabBar()
         self.page_tabs.setObjectName("PageTabs")
         self.page_tabs.setExpanding(False)
@@ -144,6 +154,7 @@ class MainWindow(QMainWindow):
         editor_layout = QVBoxLayout(editor)
         editor_layout.setContentsMargins(0, 0, 0, 0)
         editor_layout.setSpacing(0)
+        editor_layout.addWidget(self.document_tabs)
         editor_layout.addWidget(self.view, 1)
         editor_layout.addWidget(tabs_host)
 
@@ -195,7 +206,9 @@ class MainWindow(QMainWindow):
         vm = self.vm
         sel = lambda: list(vm.selection)  # noqa: E731
         self.a_new = self._act("Novo diagrama…", self.new_document, QKeySequence.StandardKey.New, "Novo diagrama (UML, dados, processos, ontologia e circuitos)")
-        self.a_open = self._act("Abrir…", self.open_dialog, QKeySequence.StandardKey.Open, "Abrir arquivo draw.io")
+        self.a_open = self._act("Abrir…", self.open_dialog, QKeySequence.StandardKey.Open, "Abrir um ou vários arquivos draw.io")
+        self.a_import = self._act("Importar XML…", self.import_dialog, "Ctrl+I",
+                                  "Importar um ou vários arquivos XML do draw.io")
         self.a_sample = self._act("Abrir exemplo", self.open_sample)
         self.a_save = self._act("Salvar", self.save, QKeySequence.StandardKey.Save)
         self.a_save_as = self._act("Salvar como…", self.save_as, "Ctrl+Shift+S")
@@ -204,11 +217,13 @@ class MainWindow(QMainWindow):
         self.a_snapshot = self._act("Guardar versão agora", self.manual_snapshot)
         self.a_backup = self._act("Fazer backup dos dados do app…", self.backup_database)
         self.a_close = self._act("Fechar diagrama", self.close_document, "Ctrl+W")
+        self.a_next_doc = self._act("Próximo diagrama", lambda: self._step_document(1), "Ctrl+Tab")
+        self.a_prev_doc = self._act("Diagrama anterior", lambda: self._step_document(-1), "Ctrl+Shift+Tab")
         self.a_quit = self._act("Sair", self.close, "Ctrl+Q")
 
-        self.a_undo = vm.undo_stack.createUndoAction(self, "Desfazer")
+        self.a_undo = vm.undo_group.createUndoAction(self, "Desfazer")
         self.a_undo.setShortcut(QKeySequence.StandardKey.Undo)
-        self.a_redo = vm.undo_stack.createRedoAction(self, "Refazer")
+        self.a_redo = vm.undo_group.createRedoAction(self, "Refazer")
         self.a_redo.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
         self.a_delete = self._act("Excluir", lambda: vm.delete(sel()), QKeySequence.StandardKey.Delete)
         self.a_duplicate = self._act("Duplicar", lambda: vm.duplicate(sel()), "Ctrl+D")
@@ -253,7 +268,7 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         bar = self.menuBar()
         m_file = bar.addMenu("&Arquivo")
-        m_file.addActions([self.a_new, self.a_open, self.a_sample])
+        m_file.addActions([self.a_new, self.a_open, self.a_import, self.a_sample])
         self.m_recent = m_file.addMenu("Abrir recente")
         m_file.addSeparator()
         m_file.addActions([self.a_save, self.a_save_as, self.a_export])
@@ -273,6 +288,8 @@ class MainWindow(QMainWindow):
 
         m_view = bar.addMenu("E&xibir")
         m_view.addActions([self.a_zoom_in, self.a_zoom_out, self.a_zoom_reset, self.a_fit])
+        m_view.addSeparator()
+        m_view.addActions([self.a_next_doc, self.a_prev_doc])
         m_view.addSeparator()
         m_view.addAction(self.palette_dock.toggleViewAction())
         m_view.addAction(self.inspector_dock.toggleViewAction())
@@ -339,7 +356,8 @@ class MainWindow(QMainWindow):
         self.a_palette.setToolTip("Mostrar ou ocultar a paleta")
         self.a_details = self.inspector_dock.toggleViewAction()
         self.a_details.setToolTip("Mostrar ou ocultar os detalhes")
-        corner = QWidget()  # à direita do menu: libera espaço na barra principal
+        # À direita do menu: libera espaço na barra principal. Sem a referência em self, o Python destrói a barra.
+        corner = self.corner_bar = QWidget(self)
         corner.setObjectName("CornerBar")
         row = QHBoxLayout(corner)
         row.setContentsMargins(0, 3, 12, 3)
@@ -392,8 +410,9 @@ class MainWindow(QMainWindow):
         vm.dirtyChanged.connect(self._on_dirty_changed)
         vm.message.connect(lambda text, kind: self.toast.show_message(text, kind))
         vm.documentReplaced.connect(self._on_document_replaced)
+        vm.sessionsChanged.connect(self._sync_document_tabs)
         vm.connectEntryChanged.connect(self._on_connect_entry)
-        vm.undo_stack.indexChanged.connect(lambda _i: self._update_actions())
+        vm.undo_group.indexChanged.connect(lambda _i: self._update_actions())
 
         # Sinais que reconstroem a cena: sempre enfileirados (nunca durante o evento do item).
         scene.selectionIdsChanged.connect(self._on_scene_selection)
@@ -414,6 +433,8 @@ class MainWindow(QMainWindow):
         self.flow_panel.mode.activated.connect(
             lambda _i: self._set_flow_mode(FlowMode(self.flow_panel.mode.currentData()))
         )
+        self.document_tabs.currentChanged.connect(self._on_document_tab_changed)
+        self.document_tabs.tabCloseRequested.connect(self.close_document_at)
         self.page_tabs.currentChanged.connect(self._on_tab_changed)
         self.page_tabs.tabBarDoubleClicked.connect(self.rename_page)
         self.page_tabs.customContextMenuRequested.connect(self._page_context_menu)
@@ -421,6 +442,7 @@ class MainWindow(QMainWindow):
 
         self.welcome.newRequested.connect(self.new_document)
         self.welcome.openRequested.connect(self.open_dialog)
+        self.welcome.importRequested.connect(self.import_dialog)
         self.welcome.sampleRequested.connect(self.open_sample)
         self.welcome.recentRequested.connect(lambda p: self.open_path(Path(p)))
         self.welcome.forgetRequested.connect(self._forget_recent)
@@ -435,6 +457,7 @@ class MainWindow(QMainWindow):
 
     def _on_dirty_changed(self, _dirty: bool) -> None:
         self._update_title()
+        self._sync_document_tabs()
         self._update_actions()
 
     def _on_document_replaced(self) -> None:
@@ -446,6 +469,32 @@ class MainWindow(QMainWindow):
             self._show_welcome()
         self._update_title()
         self._update_actions()
+
+    def _sync_document_tabs(self) -> None:
+        tabs, sessions = self.document_tabs, self.vm.sessions
+        tabs.blockSignals(True)
+        while tabs.count() < len(sessions):
+            tabs.addTab("")
+        while tabs.count() > len(sessions):
+            tabs.removeTab(tabs.count() - 1)
+        for index, session in enumerate(sessions):
+            name = session.display_name.replace("&", "&&")  # "&" sozinho viraria atalho
+            tabs.setTabText(index, f"● {name}" if session.is_dirty else name)
+            tabs.setTabToolTip(index, str(session.path or "Ainda não salvo"))
+        if self.vm.session in sessions:
+            tabs.setCurrentIndex(sessions.index(self.vm.session))
+        tabs.blockSignals(False)
+        for action in (self.a_next_doc, self.a_prev_doc):
+            action.setEnabled(len(sessions) > 1)
+
+    def _on_document_tab_changed(self, index: int) -> None:
+        if 0 <= index < len(self.vm.sessions):
+            self.vm.activate(self.vm.sessions[index])
+
+    def _step_document(self, step: int) -> None:
+        sessions = self.vm.sessions
+        if len(sessions) > 1:
+            self.vm.activate(sessions[(sessions.index(self.vm.session) + step) % len(sessions)])
 
     def _rebuild_page_tabs(self) -> None:
         self.page_tabs.blockSignals(True)
@@ -596,7 +645,28 @@ class MainWindow(QMainWindow):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self.view.viewport() and event.type() == QEvent.Type.Resize:
             self.canvas_hint.resize(self.view.viewport().size())
+        # A área de desenho recebe os próprios arrastes (paleta); arquivos são tratados aqui.
+        if (watched is self.view.viewport() and isinstance(event, QDropEvent)
+                and (files := self._dropped_files(event.mimeData()))):
+            event.acceptProposedAction()
+            if event.type() == QEvent.Type.Drop:
+                self.open_paths(files)
+            return True
         return super().eventFilter(watched, event)
+
+    @staticmethod
+    def _dropped_files(mime: QMimeData) -> list[Path]:
+        return [Path(url.toLocalFile()) for url in mime.urls() if url.isLocalFile()]
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if self._dropped_files(event.mimeData()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        files = self._dropped_files(event.mimeData())
+        if files:
+            event.acceptProposedAction()
+            self.open_paths(files)
 
     # ================================================================== arquivo
     def maybe_save(self) -> bool:
@@ -619,8 +689,6 @@ class MainWindow(QMainWindow):
         return clicked is discard
 
     def new_document(self) -> None:
-        if not self.maybe_save():
-            return
         dialog = NewDiagramDialog(self.ctx.catalog, self)
         if dialog.exec() != NewDiagramDialog.DialogCode.Accepted:
             return
@@ -632,39 +700,77 @@ class MainWindow(QMainWindow):
         self.toast.show_message("Diagrama criado. Arraste elementos da paleta para começar.", "success")
 
     def open_dialog(self) -> None:
+        self._choose_files("Abrir diagramas draw.io", FILE_FILTER)
+
+    def import_dialog(self) -> None:
+        self._choose_files("Importar arquivos XML", XML_FILTER)
+
+    def _choose_files(self, title: str, file_filter: str) -> None:
         start = self.ctx.settings.get(SettingsService.LAST_DIR, str(Path.home()))
-        path, _ = QFileDialog.getOpenFileName(self, "Abrir diagrama draw.io", start, FILE_FILTER)
-        if path:
-            self.open_path(Path(path))
+        paths, _ = QFileDialog.getOpenFileNames(self, title, start, file_filter)
+        if paths:
+            self.open_paths([Path(p) for p in paths])
 
     def open_path(self, path: Path) -> None:
-        if not path.exists():
-            self.toast.show_message(f"Arquivo não encontrado: {path}", "error")
-            self.refresh_recent()
-            return
-        if not self.maybe_save():
-            return
-        self.statusBar().showMessage(f"Abrindo {path.name}…")
-        self.ctx.settings.set(SettingsService.LAST_DIR, str(path.parent))
+        self.open_paths([path])
 
-        def done(opened: OpenedDocument) -> None:
+    def open_paths(self, paths: list[Path]) -> None:
+        """Abre cada arquivo em uma aba; os que já estão abertos são apenas mostrados."""
+        paths = list(dict.fromkeys(path.resolve() for path in paths))
+        pending = [path for path in paths if self.vm.session_for(path) is None]
+        if not pending:
+            if paths:
+                self._show_path(paths[0])
+            return
+        label = pending[0].name if len(pending) == 1 else f"{len(pending)} arquivos"
+        self.statusBar().showMessage(f"Abrindo {label}…")
+        self.ctx.settings.set(SettingsService.LAST_DIR, str(pending[0].parent))
+
+        def done(result: tuple[list[OpenedDocument], list[tuple[Path, Exception]]]) -> None:
+            opened, failures = result
             self.statusBar().clearMessage()
-            self.vm.load(opened)
-            self.palette.expand_all()
-            pages = len(opened.document.pages)
-            self.toast.show_message(f"{path.name} aberto ({pages} página{'s' if pages > 1 else ''}).", "success")
-            if opened.read_only_format:
-                self.toast.show_message("Arquivo .svg: ao salvar, será criado um .drawio.", "info", 4000)
+            for item in opened:
+                # Pode ter sido aberto por outro pedido enquanto este lia os arquivos.
+                if item.path is not None and self.vm.session_for(item.path) is None:
+                    self.vm.load(item, activate=False)
+            if opened:
+                self.palette.expand_all()
+                self._show_path(opened[0].path)
+                self._announce_opened(opened)
+            self.refresh_recent()
+            if failures:
+                self._report_open_failures(failures)
 
         def failed(error: BaseException) -> None:
             self.statusBar().clearMessage()
-            QMessageBox.warning(self, "Não foi possível abrir", f"{path.name}\n\n{error}")
+            QMessageBox.warning(self, "Não foi possível abrir", f"{label}\n\n{error}")
 
-        run_async(lambda: self.ctx.documents.open(path), done, failed)
+        run_async(lambda: self.ctx.documents.open_many(pending), done, failed)
+
+    def _show_path(self, path: Path | None) -> None:
+        session = self.vm.session_for(path) if path is not None else None
+        if session is not None:
+            self.vm.activate(session)
+
+    def _announce_opened(self, opened: list[OpenedDocument]) -> None:
+        if len(opened) > 1:
+            self.toast.show_message(f"{len(opened)} arquivos abertos, um em cada aba.", "success")
+            return
+        item = opened[0]
+        pages = len(item.document.pages)
+        name = item.path.name if item.path else ""
+        self.toast.show_message(f"{name} aberto ({pages} página{'s' if pages > 1 else ''}).", "success")
+        if item.read_only_format:
+            self.toast.show_message("Arquivo .svg: ao salvar, será criado um .drawio.", "info", 4000)
+
+    def _report_open_failures(self, failures: list[tuple[Path, Exception]]) -> None:
+        lines = [f"{path.name}: {'arquivo não encontrado.' if isinstance(error, FileNotFoundError) else error}"
+                 for path, error in failures[:10]]
+        if len(failures) > 10:
+            lines.append(f"… e mais {len(failures) - 10}.")
+        QMessageBox.warning(self, "Não foi possível abrir", "\n\n".join(lines))
 
     def open_sample(self) -> None:
-        if not self.maybe_save():
-            return
         text = resources.files("konektron.assets").joinpath("exemplo_konektron.drawio").read_text(encoding="utf-8")
         self.vm.load(self.ctx.documents.from_text(text))
         self.palette.expand_all()
@@ -691,20 +797,22 @@ class MainWindow(QMainWindow):
         path = Path(path_str)
         if path.suffix.lower() not in (".drawio", ".xml"):
             path = path.with_suffix(path.suffix + ".drawio") if path.suffix else path.with_suffix(".drawio")
+        if self.vm.session_for(path) not in (None, self.vm.session):
+            QMessageBox.warning(self, "Arquivo aberto em outra aba",
+                                f"{path.name} está aberto em outra aba. Feche-a ou escolha outro nome.")
+            return False
         self.ctx.settings.set(SettingsService.LAST_DIR, str(path.parent))
         return self._save_to(path, synchronous)
 
     def _save_to(self, path: Path, synchronous: bool) -> bool:
-        document = copy.deepcopy(self.vm.document)
+        session = self.vm.session  # o usuário pode trocar de aba durante o salvamento
+        document = copy.deepcopy(session.document)
         assert document is not None
-        key = self.vm.document_key
-        undo_index = self.vm.undo_stack.index()
+        key = session.document_key
+        undo_index = session.undo_stack.index()
 
         def done(new_key: str) -> None:
-            if self.vm.undo_stack.index() == undo_index:
-                self.vm.mark_saved(path, new_key)
-            else:  # houve edição durante o salvamento: continua "modificado"
-                self.vm.path, self.vm.document_key = path, new_key
+            self.vm.mark_saved(path, new_key, session, clean=session.undo_stack.index() == undo_index)
             self._update_title()
             self.refresh_recent()
             self.toast.show_message(f"Salvo em {path.name}", "success")
@@ -780,6 +888,24 @@ class MainWindow(QMainWindow):
         if self.maybe_save():
             self.vm.close_document()
 
+    def close_document_at(self, index: int) -> None:
+        """Fecha a aba indicada e volta para a que estava em uso."""
+        if not 0 <= index < len(self.vm.sessions):
+            return
+        previous, target = self.vm.session, self.vm.sessions[index]
+        self.vm.activate(target)
+        self.close_document()
+        if target not in self.vm.sessions:
+            self.vm.activate(previous)
+
+    def _maybe_save_all(self) -> bool:
+        for session in list(self.vm.sessions):
+            if session.is_dirty:
+                self.vm.activate(session)  # mostra o diagrama a que a pergunta se refere
+                if not self.maybe_save():
+                    return False
+        return True
+
     def refresh_recent(self) -> None:
         def done(files: list) -> None:  # type: ignore[type-arg]
             self.welcome.set_recent(files)
@@ -798,10 +924,11 @@ class MainWindow(QMainWindow):
 
     # ================================================================== histórico e backup
     def _autosave_snapshot(self) -> None:
-        if self.vm.is_dirty and self.vm.document is not None:
-            document = copy.deepcopy(self.vm.document)
-            key = self.vm.document_key
-            run_async(lambda: self.ctx.history.snapshot(document, key, "autosave"),
+        for session in self.vm.sessions:
+            if not session.is_dirty or session.document is None:
+                continue
+            document = copy.deepcopy(session.document)
+            run_async(lambda doc=document, key=session.document_key: self.ctx.history.snapshot(doc, key, "autosave"),
                       lambda _id: self.statusBar().showMessage("Versão automática guardada no histórico.", 3000))
 
     def manual_snapshot(self) -> None:
@@ -814,7 +941,8 @@ class MainWindow(QMainWindow):
                   lambda e: self.toast.show_message(f"Falha ao guardar versão: {e}", "error"))
 
     def show_history(self) -> None:
-        key = self.vm.document_key
+        session = self.vm.session
+        key = session.document_key
 
         def done(snapshots: list) -> None:  # type: ignore[type-arg]
             dialog = HistoryDialog(snapshots, self)
@@ -823,12 +951,16 @@ class MainWindow(QMainWindow):
             snapshot_id = dialog.selected_id()
             if snapshot_id is None:
                 return
-            run_async(lambda: self.ctx.history.restore(snapshot_id), self._restore_document,
+            run_async(lambda: self.ctx.history.restore(snapshot_id),
+                      lambda document: self._restore_document(document, session),
                       lambda e: self.toast.show_message(f"Falha ao restaurar: {e}", "error"))
 
         run_async(lambda: self.ctx.history.list(key), done)
 
-    def _restore_document(self, document: DiagramDocument) -> None:
+    def _restore_document(self, document: DiagramDocument, session: DocumentSession) -> None:
+        if session not in self.vm.sessions:  # a aba foi fechada enquanto a versão era lida
+            return
+        self.vm.activate(session)
         self.vm.replace_content(document)
         self.toast.show_message("Versão restaurada. Salve para manter no arquivo.", "success")
 
@@ -980,7 +1112,7 @@ class MainWindow(QMainWindow):
             log.warning("Não foi possível restaurar a posição da janela.")
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if not self.maybe_save():
+        if not self._maybe_save_all():
             event.ignore()
             return
         self._show_panels()  # para guardar o estado certo dos painéis

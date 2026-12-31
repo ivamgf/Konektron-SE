@@ -113,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     window.show()
     files = [Path(a) for a in argv[1:] if not a.startswith("-")]
     if files:
-        window.open_path(files[0])
+        window.open_paths(files)
     code = app.exec()
     engine.dispose()
     return code

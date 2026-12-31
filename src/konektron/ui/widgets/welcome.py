@@ -28,6 +28,7 @@ _ROLE_PATH = Qt.ItemDataRole.UserRole
 class WelcomePage(QWidget):
     newRequested = Signal()
     openRequested = Signal()
+    importRequested = Signal()
     sampleRequested = Signal()
     recentRequested = Signal(str)
     forgetRequested = Signal(str)
@@ -60,9 +61,12 @@ class WelcomePage(QWidget):
         new_button.setProperty("primary", True)
         new_button.setToolTip("Ctrl+N")
         new_button.clicked.connect(self.newRequested)
-        open_button = QPushButton("Abrir arquivo draw.io…")
-        open_button.setToolTip("Ctrl+O — .drawio, .xml ou .drawio.svg")
+        open_button = QPushButton("Abrir arquivos…")
+        open_button.setToolTip("Ctrl+O — um ou vários .drawio, .xml ou .drawio.svg")
         open_button.clicked.connect(self.openRequested)
+        import_button = QPushButton("Importar XML…")
+        import_button.setToolTip("Ctrl+I — um ou vários arquivos XML do draw.io")
+        import_button.clicked.connect(self.importRequested)
         sample_button = QPushButton("Abrir exemplo")
         sample_button.setToolTip("Diagrama de exemplo para testar o destaque de fluxo")
         sample_button.clicked.connect(self.sampleRequested)
@@ -70,6 +74,7 @@ class WelcomePage(QWidget):
         buttons.setSpacing(8)
         buttons.addWidget(new_button)
         buttons.addWidget(open_button)
+        buttons.addWidget(import_button)
         buttons.addWidget(sample_button)
         buttons.addStretch(1)
 
@@ -79,6 +84,7 @@ class WelcomePage(QWidget):
             "• Arraste formas da paleta à esquerda ou clique nelas para adicionar.<br>"
             "• Para ligar: escolha uma relação na paleta, clique na origem e depois no destino.<br>"
             "• Nos circuitos, o fio encosta no pino mais próximo do clique; Ctrl+R gira o símbolo.<br>"
+            "• Abra vários arquivos de uma vez: selecione-os juntos ou arraste-os para a janela.<br>"
             "• Ctrl+E exporta em PNG, JPG, JPEG ou SVG.<br>"
             "• Duplo clique edita o texto. Ctrl+roda do mouse dá zoom; espaço + arrastar move a área."
         )
