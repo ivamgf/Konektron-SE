@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "konektron-se"
-version = "1.0.0"
+version = "1.1.0"
 description = "Konektron SE (Konektron - software engineering): editor de diagramas draw.io e UML 2.2 com destaque do fluxo de conexões."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -38,6 +38,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 konektron = [
     "assets/*",
+    "assets/icons/*",
+    "assets/fonts/*",
     "ui/theme/*.qss",
     "infrastructure/migrations/*.py",
     "infrastructure/migrations/*.mako",

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen, QPolygonF
 
+from konektron.domain.stencil import oriented
 from konektron.domain.style import Style
 
 _ORTHOGONAL = frozenset(
@@ -23,6 +24,7 @@ class Terminal:
     rect: QRectF
     outline: QPainterPath
     perimeter: str = ""  # "lifeline" | "orthogonal" | ""
+    pin_style: Style | None = None  # estilo do elemento quando ele tem pinos fixos (circuitos)
 
     @property
     def center(self) -> QPointF:
@@ -44,6 +46,8 @@ def port(terminal: Terminal, style: Style, prefix: str) -> QPointF | None:
     except ValueError:
         return None
     r = terminal.rect
+    if terminal.pin_style is not None:
+        fx, fy = oriented(fx, fy, terminal.pin_style)
     return QPointF(
         r.left() + r.width() * fx + style.float(f"{prefix}Dx", 0.0),
         r.top() + r.height() * fy + style.float(f"{prefix}Dy", 0.0),
@@ -62,7 +66,8 @@ def perimeter_point(terminal: Terminal, toward: QPointF) -> QPointF:
             return QPointF(r.left(), y)
         if toward.x() > r.right():
             return QPointF(r.right(), y)
-        return QPointF(min(max(toward.x(), r.left()), r.right()), r.top() if toward.y() < r.center().y() else r.bottom())
+        return QPointF(min(max(toward.x(), r.left()), r.right()),
+        r.top() if toward.y() < r.center().y() else r.bottom())
 
     center = r.center()
     dx, dy = toward.x() - center.x(), toward.y() - center.y()
@@ -162,8 +167,15 @@ def _hint_y(port_pt: QPointF | None, loose: QPointF | None, other: Terminal | No
 
 
 def _elbow(style: Style, s: Terminal, t: Terminal, s_port: QPointF | None, t_port: QPointF | None) -> list[QPointF]:
+    s_dir, t_dir = _pin_direction(s, s_port), _pin_direction(t, t_port)
+    if s_port is not None and t_port is not None and s_dir is not None and t_dir is not None:
+        return _pin_route(s_port, s_dir, t_port, t_dir)
     sc, tc = s.center, t.center
-    horizontal = abs(tc.x() - sc.x()) >= abs(tc.y() - sc.y())
+    horizontal = _side_by_side(s.rect, t.rect)
+    if s_dir is not None and s_port is not None and t_port is None:
+        return _pin_route(s_port, s_dir, *_facing_side(t.rect, sc, horizontal))
+    if t_dir is not None and t_port is not None and s_port is None:
+        return _pin_route(*_facing_side(s.rect, tc, horizontal), t_port, t_dir)
     if style.get("elbow") == "vertical":
         horizontal = False
     elif style.get("elbow") == "horizontal":
@@ -181,6 +193,85 @@ def _elbow(style: Style, s: Terminal, t: Terminal, s_port: QPointF | None, t_por
         return [start, end]
     mid = (start.y() + end.y()) / 2
     return [start, QPointF(start.x(), mid), QPointF(end.x(), mid), end]
+
+
+def _side_by_side(a: QRectF, b: QRectF) -> bool:
+    """Se a ligação sai pelos lados (``True``) ou por cima/baixo.
+
+    Vale o maior espaço livre entre os dois; assim um bloco largo (ex.: barramento) liga por baixo
+    mesmo quando os centros estão longe na horizontal.
+    """
+    gap_x = max(a.left() - b.right(), b.left() - a.right())
+    gap_y = max(a.top() - b.bottom(), b.top() - a.bottom())
+    if gap_x < 0 and gap_y < 0:  # sobrepostos
+        d = b.center() - a.center()
+        return abs(d.x()) >= abs(d.y())
+    return gap_x >= gap_y
+
+
+def _facing_side(rect: QRectF, other: QPointF, horizontal: bool) -> tuple[QPointF, tuple[int, int]]:
+    """Meio do lado de ``rect`` voltado para ``other`` e a direção para fora dele."""
+    c = rect.center()
+    if horizontal:
+        return (QPointF(rect.right(), c.y()), (1, 0)) if other.x() >= c.x() else (QPointF(rect.left(), c.y()), (-1, 0))
+    return (QPointF(c.x(), rect.bottom()), (0, 1)) if other.y() >= c.y() else (QPointF(c.x(), rect.top()), (0, -1))
+
+
+def _pin_direction(terminal: Terminal, point: QPointF | None) -> tuple[int, int] | None:
+    """Para que lado o fio sai do pino (o lado da forma em que ele está)."""
+    if terminal.pin_style is None or point is None:
+        return None
+    r = terminal.rect
+    distances = {(-1, 0): point.x() - r.left(), (1, 0): r.right() - point.x(),
+                 (0, -1): point.y() - r.top(), (0, 1): r.bottom() - point.y()}
+    return min(distances, key=lambda d: distances[d])
+
+
+def _pin_route(a: QPointF, a_dir: tuple[int, int], b: QPointF, b_dir: tuple[int, int],
+               stub: float = 15.0) -> list[QPointF]:
+    """Fio ortogonal entre dois pinos, saindo de cada um para fora do componente."""
+    def ahead(p: QPointF, d: tuple[int, int], q: QPointF) -> float:
+        return (q.x() - p.x()) * d[0] + (q.y() - p.y()) * d[1]
+
+    if (abs(a.x() - b.x()) < 0.5 or abs(a.y() - b.y()) < 0.5) and ahead(a, a_dir, b) >= 0 and ahead(b, b_dir, a) >= 0:
+        aligned = abs(a.y() - b.y()) < 0.5 if a_dir[0] else abs(a.x() - b.x()) < 0.5
+        if aligned and bool(a_dir[0]) == bool(b_dir[0]):
+            return [a, b]
+    a1 = QPointF(a.x() + a_dir[0] * stub, a.y() + a_dir[1] * stub)
+    b1 = QPointF(b.x() + b_dir[0] * stub, b.y() + b_dir[1] * stub)
+    a_horizontal, b_horizontal = bool(a_dir[0]), bool(b_dir[0])
+    if a_horizontal != b_horizontal:
+        corner = QPointF(b.x(), a.y()) if a_horizontal else QPointF(a.x(), b.y())
+        if ahead(a, a_dir, corner) >= 0 and ahead(b, b_dir, corner) >= 0:
+            return _simplify([a, corner, b])
+        other = QPointF(a1.x(), b1.y()) if a_horizontal else QPointF(b1.x(), a1.y())
+        return _simplify([a, a1, other, b1, b])
+    if a_horizontal:
+        if a_dir == b_dir:
+            x = max(a1.x(), b1.x()) if a_dir[0] > 0 else min(a1.x(), b1.x())
+        elif ahead(a, a_dir, b) >= 2 * stub:
+            x = (a.x() + b.x()) / 2
+        else:
+            y = (a.y() + b.y()) / 2
+            return _simplify([a, a1, QPointF(a1.x(), y), QPointF(b1.x(), y), b1, b])
+        return _simplify([a, QPointF(x, a.y()), QPointF(x, b.y()), b])
+    if a_dir == b_dir:
+        y = max(a1.y(), b1.y()) if a_dir[1] > 0 else min(a1.y(), b1.y())
+    elif ahead(a, a_dir, b) >= 2 * stub:
+        y = (a.y() + b.y()) / 2
+    else:
+        x = (a.x() + b.x()) / 2
+        return _simplify([a, a1, QPointF(x, a1.y()), QPointF(x, b1.y()), b1, b])
+    return _simplify([a, QPointF(a.x(), y), QPointF(b.x(), y), b])
+
+
+def _simplify(points: list[QPointF]) -> list[QPointF]:
+    """Remove pontos repetidos (evita segmentos de tamanho zero nas pontas de seta)."""
+    result = [points[0]]
+    for point in points[1:]:
+        if abs(point.x() - result[-1].x()) > 0.01 or abs(point.y() - result[-1].y()) > 0.01:
+            result.append(point)
+    return result if len(result) > 1 else [points[0], points[-1]]
 
 
 def _orthogonalize(points: list[QPointF]) -> list[QPointF]:

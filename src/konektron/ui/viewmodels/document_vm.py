@@ -15,6 +15,7 @@ from konektron.domain.exceptions import KonektronError
 from konektron.domain.flow import FlowAnalyzer, FlowLink, FlowMode, FlowResult, is_compartment_owner
 from konektron.domain.layout import apply_stack_layout, is_stack_container
 from konektron.domain.model import Cell, DiagramDocument, DiagramPage, PageState, Point
+from konektron.domain.stencil import is_stencil, rotated
 from konektron.domain.style import Style
 from konektron.domain.uml_catalog import PaletteEntry, UmlCatalog
 from konektron.ui.canvas.labels import plain_text
@@ -303,13 +304,17 @@ class DocumentViewModel(QObject):
             self.connect_entry = None
             self.connectEntryChanged.emit(None)
 
-    def connect(self, source_id: str, target_id: str) -> None:
+    def connect(self, source_id: str, target_id: str, ports: dict[str, str] | None = None) -> None:
+        """Liga dois elementos; ``ports`` fixa os pinos (``exitX``, ``entryX``…) nos circuitos."""
         entry = self.connect_entry or self.catalog.get("rel.association")
         self.cancel_connect()
-        edge = self.edit(
-            f"Ligar ({entry.title})",
-            lambda page: self.catalog.create_edge(entry.key, page, source_id, target_id),
-        )
+
+        def change(page: DiagramPage) -> Cell:
+            created = self.catalog.create_edge(entry.key, page, source_id, target_id)
+            created.style = created.style.with_values(dict(ports or {}))
+            return created
+
+        edge = self.edit(f"Ligar ({entry.title})", change)
         if edge is not None:
             self.select([edge.id])
 
@@ -359,6 +364,24 @@ class DocumentViewModel(QObject):
                 apply_stack_layout(page, cell.id)
 
         self.edit("Redimensionar", change)
+
+    def can_rotate(self, ids: list[str]) -> bool:
+        return any(c is not None and is_stencil(c.style.get("shape")) for c in map(self.cell, ids))
+
+    def rotate(self, ids: list[str]) -> None:
+        """Gira os símbolos de circuito 90° no sentido horário, em torno do centro."""
+        def change(page: DiagramPage) -> None:
+            for cell_id in ids:
+                cell = page.find(cell_id)
+                if cell is None or cell.geometry is None or not is_stencil(cell.style.get("shape")):
+                    continue
+                g = cell.geometry
+                g.x += (g.width - g.height) / 2
+                g.y += (g.height - g.width) / 2
+                g.width, g.height = g.height, g.width
+                cell.style = rotated(cell.style)
+
+        self.edit("Girar 90°", change)
 
     def set_geometry(self, cell_id: str, x: float, y: float, width: float, height: float) -> None:
         def change(page: DiagramPage) -> None:
@@ -436,7 +459,8 @@ class DocumentViewModel(QObject):
                     g.points = list(reversed(g.points))
                 style = cell.style
                 swapped: dict[str, str | None] = {}
-                for a, b in (("exitX", "entryX"), ("exitY", "entryY"), ("exitDx", "entryDx"), ("exitDy", "entryDy")):
+                for a, b in (("exitX", "entryX"), ("exitY", "entryY"), ("exitDx", "entryDx"), ("exitDy", "entryDy"),
+                             ("exitPerimeter", "entryPerimeter")):
                     swapped[a], swapped[b] = style.get(b), style.get(a)
                 cell.style = style.with_values(swapped)
 
@@ -554,7 +578,7 @@ class DocumentViewModel(QObject):
         if text:
             return text[:60]
         cell = self.cell(cell_id)
-        return f"[{cell.style.shape}]" if cell else cell_id
+        return f"[{self.catalog.shape_name(cell.style)}]" if cell else cell_id
 
     def find(self, text: str) -> list[str]:
         page = self.page

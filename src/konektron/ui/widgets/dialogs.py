@@ -1,4 +1,4 @@
-"""Diálogos: novo diagrama UML, editar texto, histórico de versões e atalhos."""
+"""Diálogos: novo diagrama, exportar, editar texto, histórico de versões e atalhos."""
 
 from __future__ import annotations
 
@@ -6,8 +6,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
 from konektron.domain.repositories import Snapshot
 from konektron.domain.uml_catalog import UmlCatalog
 from konektron.ui.canvas.labels import plain_text, to_html
+from konektron.ui.export import ExportFormat, ExportOptions
 from konektron.ui.widgets.welcome import format_local
 
 _ROLE = Qt.ItemDataRole.UserRole
@@ -29,7 +32,7 @@ REASONS = {"autosave": "Automática", "before_save": "Antes de salvar", "manual"
 
 
 class NewDiagramDialog(QDialog):
-    """Escolha entre os 14 diagramas da UML 2.2, MER, DER, DFD, BPMN e ontologia."""
+    """Escolha entre os 14 diagramas da UML 2.2, MER, DER, DFD, BPMN, ontologia e circuitos."""
 
     def __init__(self, catalog: UmlCatalog, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -41,7 +44,7 @@ class NewDiagramDialog(QDialog):
         for diagram_type in catalog.diagram_types():
             if diagram_type.group != group:
                 group = diagram_type.group
-                header = QListWidgetItem(f"Diagramas de {group}".upper())
+                header = QListWidgetItem((group if "–" in group else f"Diagramas de {group}").upper())
                 header.setFlags(Qt.ItemFlag.NoItemFlags)
                 font = header.font()
                 font.setBold(True)
@@ -189,10 +192,66 @@ class HistoryDialog(QDialog):
         return int(value) if value is not None else None
 
 
+class ExportDialog(QDialog):
+    """Formato, resolução, fundo e páginas da exportação."""
+
+    def __init__(self, page_count: int, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Exportar diagrama")
+        self.setMinimumWidth(420)
+        self.format = QComboBox()
+        for fmt in ExportFormat:
+            self.format.addItem(fmt.label, fmt)
+        self.scale = QComboBox()
+        for scale, text in ((1, "1× (tamanho da tela)"), (2, "2× (recomendado)"), (3, "3×"), (4, "4× (impressão)")):
+            self.scale.addItem(text, scale)
+        self.scale.setCurrentIndex(1)
+        self.transparent = QCheckBox("Fundo transparente")
+        self.pages = QComboBox()
+        self.pages.addItem("Página atual", False)
+        self.pages.addItem(f"Todas as {page_count} páginas (um arquivo por página)", True)
+        self.pages.setEnabled(page_count > 1)
+        self.format.currentIndexChanged.connect(self._sync)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Exportar…")
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setProperty("primary", True)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form = QFormLayout()
+        form.setVerticalSpacing(12)
+        form.addRow("Formato", self.format)
+        form.addRow("Resolução", self.scale)
+        form.addRow("Páginas", self.pages)
+        form.addRow("", self.transparent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(16)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
+        self._sync()
+
+    def _sync(self) -> None:
+        fmt = ExportFormat(self.format.currentData())  # o Qt devolve o StrEnum como str
+        self.scale.setEnabled(fmt is not ExportFormat.SVG)  # vetorial: não perde qualidade ao ampliar
+        self.transparent.setEnabled(fmt.supports_transparency)
+
+    def options(self) -> ExportOptions:
+        fmt = ExportFormat(self.format.currentData())  # o Qt devolve o StrEnum como str
+        return ExportOptions(fmt, int(self.scale.currentData()),
+                             fmt.supports_transparency and self.transparent.isChecked())
+
+    def all_pages(self) -> bool:
+        return bool(self.pages.currentData())
+
+
 SHORTCUTS = [
     ("Ctrl+N", "Novo diagrama"),
     ("Ctrl+O", "Abrir arquivo"),
     ("Ctrl+S / Ctrl+Shift+S", "Salvar / Salvar como"),
+    ("Ctrl+E", "Exportar como PNG, JPG, JPEG ou SVG"),
+    ("Ctrl+R", "Girar símbolo de circuito 90°"),
     ("Ctrl+Z / Ctrl+Y", "Desfazer / Refazer"),
     ("Delete", "Excluir seleção"),
     ("Ctrl+D", "Duplicar"),

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from konektron.domain.model import Cell
+from konektron.domain.stencil import oriented, pins_of
 from konektron.domain.style import Style
 from konektron.ui.canvas.labels import Label
 from konektron.ui.canvas.routing import draw_marker, label_anchor, polyline_path
@@ -149,6 +150,15 @@ class VertexItem(CellItem):
             self._paint_highlight(painter)
         if self.isSelected():
             self._paint_selection(painter)
+        if self.ctx.connect_active:
+            self._paint_pins(painter)
+
+    def _paint_pins(self, painter: QPainter) -> None:
+        painter.setPen(QPen(QColor(self.ctx.tokens["selection"]), 1.5))
+        painter.setBrush(QBrush(QColor("#FFFFFF")))
+        for pin in pins_of(self.style):
+            x, y = oriented(*pin, self.style)
+            painter.drawEllipse(QPointF(self._rect.width() * x, self._rect.height() * y), 3, 3)
 
     def _paint_highlight(self, painter: QPainter) -> None:
         tokens = self.ctx.tokens

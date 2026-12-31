@@ -11,10 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from konektron.domain.model import DiagramDocument, DiagramPage, Point  # noqa: E402
-from konektron.domain.uml_catalog import MEMBER_STYLE, UmlCatalog  # noqa: E402
 from konektron.domain.layout import apply_stack_layout  # noqa: E402
+from konektron.domain.model import DiagramDocument, DiagramPage, Point  # noqa: E402
 from konektron.domain.style import Style  # noqa: E402
+from konektron.domain.uml_catalog import MEMBER_STYLE, UmlCatalog  # noqa: E402
 from konektron.infrastructure.drawio_codec import DrawioCodec  # noqa: E402
 
 catalog = UmlCatalog()

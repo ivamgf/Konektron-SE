@@ -1,75 +1,85 @@
-"""Design tokens do Konektron SE (fonte única de cores, espaçamentos, raios e fontes).
+"""Design tokens do Konektron Design System (fonte única de cores, espaçamentos, raios e fontes).
 
-O arquivo ``app.qss`` usa estes tokens como ``{{nome}}``; a área de desenho também
-lê daqui as cores de destaque do fluxo.
+Os nomes de espaçamento e raio são os do Figma. O arquivo ``app.qss`` usa estes tokens como
+``{{nome}}``; a área de desenho também lê daqui as cores de destaque do fluxo.
 """
 
 from __future__ import annotations
 
-SPACING = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24, "xxl": 32}
-RADIUS = {"sm": 6, "md": 8, "lg": 12}
-FONT = {"family": "Segoe UI", "size": 13, "size_small": 12, "size_title": 20, "size_hero": 28}
+SPACING = {"xxxs": 2, "xxs": 4, "xs": 6, "sm": 8, "smd": 12, "md": 16, "mdl": 20, "lg": 24, "xl": 32, "xxxl": 40}
+RADIUS = {"xxs": 2, "xs": 4, "sm": 8, "md": 16}
+FONT = {"family": "Roboto", "size": 14, "size_small": 12, "size_h4": 16, "size_h2": 20, "size_display": 32}
+
+# Marca e cabeçalho: iguais nos dois temas.
+_BRAND: dict[str, str] = {
+    "brand": "#019BCD",
+    "brand_panel": "#008BBE",
+    "brand_orange": "#FE7D05",
+    "header_bg": "#212529",
+    "header_field": "#343A40",
+    "header_border": "#495057",
+    "header_hover": "#343A40",
+    "header_text": "#F8F9FA",
+    "header_muted": "#ADB5BD",
+    "header_disabled": "#6C757D",
+    "accent": "#0D6EFD",
+    "accent_hover": "#0B5ED7",
+    "text_on_accent": "#FFFFFF",
+    "page_bg": "#FFFFFF",  # a folha continua branca no tema escuro: o diagrama fica fiel ao draw.io
+    "grid": "#EEF0F2",
+    "flow_lit": "#0D6EFD",
+    "flow_focus": "#FE7D05",
+    "flow_glow": "#0D6EFD",
+    "selection": "#0D6EFD",
+}
 
 LIGHT: dict[str, str] = {
-    "bg": "#F6F7FB",
+    **_BRAND,
+    "bg": "#F8F9FA",
     "surface": "#FFFFFF",
-    "surface_alt": "#F0F2F8",
-    "surface_hover": "#E9ECF5",
-    "border": "#DDE1EC",
-    "border_strong": "#C5CBDA",
-    "text": "#1B1F2A",
-    "text_muted": "#5F6779",
-    "text_on_accent": "#FFFFFF",
-    "accent": "#5B4BDB",
-    "accent_hover": "#4A3BC4",
-    "accent_soft": "#ECE9FF",
-    "success": "#1E8E5A",
-    "warning": "#B7791F",
-    "danger": "#C53030",
-    "focus_ring": "#7C6CF0",
-    "canvas_bg": "#E9ECF3",
-    "page_bg": "#FFFFFF",
-    "grid": "#EEF0F5",
-    "flow_lit": "#5B4BDB",
-    "flow_focus": "#F2994A",
-    "flow_glow": "#5B4BDB",
-    "selection": "#2F80ED",
-    "toast_bg": "#1B1F2A",
+    "surface_alt": "#F8F9FA",
+    "surface_hover": "#E9ECEF",
+    "border": "#DEE2E6",
+    "border_strong": "#CFD4D9",
+    "text": "#212529",
+    "text_muted": "#6C757D",
+    "text_disabled": "#A9A9A9",
+    "accent_text": "#0D6EFD",
+    "accent_soft": "#CFE2FF",
+    "success": "#198754",
+    "warning": "#FFC107",
+    "danger": "#DC3545",
+    "focus_ring": "#86B7FE",
+    "canvas_bg": "#E9ECEF",
+    "toast_bg": "#212529",
     "toast_text": "#FFFFFF",
 }
 
 DARK: dict[str, str] = {
-    "bg": "#14161C",
-    "surface": "#1C1F27",
-    "surface_alt": "#232733",
-    "surface_hover": "#2B3040",
-    "border": "#2E3342",
-    "border_strong": "#3D4458",
-    "text": "#E7E9F0",
-    "text_muted": "#A0A7B8",
-    "text_on_accent": "#FFFFFF",
-    "accent": "#8B7CFF",
-    "accent_hover": "#A194FF",
-    "accent_soft": "#2C2850",
-    "success": "#48BB78",
-    "warning": "#ECC94B",
-    "danger": "#FC8181",
-    "focus_ring": "#A194FF",
-    "canvas_bg": "#0F1116",
-    "page_bg": "#FFFFFF",  # a folha continua branca: o diagrama fica fiel ao draw.io
-    "grid": "#EEF0F5",
-    "flow_lit": "#6D5EF5",
-    "flow_focus": "#F2994A",
-    "flow_glow": "#6D5EF5",
-    "selection": "#2F80ED",
-    "toast_bg": "#E7E9F0",
-    "toast_text": "#14161C",
+    **_BRAND,
+    "bg": "#1C1C1C",
+    "surface": "#262A2E",
+    "surface_alt": "#2F3439",
+    "surface_hover": "#363C42",
+    "border": "#3B4147",
+    "border_strong": "#4F565D",
+    "text": "#F8F9FA",
+    "text_muted": "#ADB5BD",
+    "text_disabled": "#6C757D",
+    "accent_text": "#6EA8FE",
+    "accent_soft": "#1F3A63",
+    "success": "#198754",
+    "warning": "#FFC107",
+    "danger": "#E4606D",
+    "focus_ring": "#6EA8FE",
+    "canvas_bg": "#141414",
+    "toast_bg": "#F8F9FA",
+    "toast_text": "#212529",
 }
 
 
 def tokens_for(theme: str) -> dict[str, str]:
-    palette = DARK if theme == "dark" else LIGHT
-    values = dict(palette)
+    values = dict(DARK if theme == "dark" else LIGHT)
     values.update({f"space_{k}": str(v) for k, v in SPACING.items()})
     values.update({f"radius_{k}": str(v) for k, v in RADIUS.items()})
     values.update({f"font_{k}": str(v) for k, v in FONT.items()})

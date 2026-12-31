@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -91,7 +92,8 @@ class InspectorPanel(QWidget):
         self.title = QLabel("Propriedades")
         self.title.setObjectName("SectionTitle")
         self.stack = QStackedWidget(self)
-        self.empty = QLabel("Selecione um elemento na área de desenho\npara editar as propriedades.")
+        self.stack.setObjectName("Surface")
+        self.empty = QLabel("Selecione um elemento na área de desenho para editar as propriedades.")
         self.empty.setObjectName("EmptyState")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
@@ -123,6 +125,7 @@ class InspectorPanel(QWidget):
 
     def _build_form(self) -> QWidget:
         w = QWidget()
+        w.setObjectName("Surface")
         form = QFormLayout(w)
         form.setContentsMargins(0, 0, 0, 0)
         form.setVerticalSpacing(10)
@@ -158,6 +161,7 @@ class InspectorPanel(QWidget):
         self.edge_box = QWidget()
         edge_form = QFormLayout(self.edge_box)
         edge_form.setContentsMargins(0, 0, 0, 0)
+        edge_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         self.edge_type = QComboBox()
         self.edge_type.addItem("— escolher —", "")
         for entry in self.vm.catalog.entries():
@@ -205,6 +209,7 @@ class InspectorPanel(QWidget):
         for label, button in (("Fundo", self.fill), ("Linha", self.stroke), ("Texto", self.font_color)):
             colors.addWidget(QLabel(label))
             colors.addWidget(button)
+            colors.addSpacing(6)
         colors.addStretch(1)
         form.addRow(self._label("CORES"))
         form.addRow(colors)
@@ -242,10 +247,10 @@ class InspectorPanel(QWidget):
         line_row = QHBoxLayout()
         line_row.addWidget(self.stroke_width)
         line_row.addWidget(self.dashed)
-        line_row.addWidget(self.rounded)
         line_row.addStretch(1)
         form.addRow(self._label("LINHA"))
         form.addRow(line_row)
+        form.addRow(self.rounded)
 
         # ---- classe
         self.class_box = QWidget()
@@ -262,18 +267,19 @@ class InspectorPanel(QWidget):
 
         # ---- geometria
         self.geo_box = QWidget()
-        geo = QHBoxLayout(self.geo_box)
+        geo = QGridLayout(self.geo_box)
         geo.setContentsMargins(0, 0, 0, 0)
+        geo.setColumnStretch(1, 1)
+        geo.setColumnStretch(3, 1)
         self.geo_fields: list[QDoubleSpinBox] = []
-        for name in ("X", "Y", "L", "A"):
+        for index, name in enumerate(("X", "Y", "L", "A")):
             spin = QDoubleSpinBox()
             spin.setRange(-100000, 100000)
             spin.setDecimals(0)
-            spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
             spin.setToolTip({"X": "Posição X", "Y": "Posição Y", "L": "Largura", "A": "Altura"}[name])
             spin.editingFinished.connect(self._apply_geometry)
-            geo.addWidget(QLabel(name))
-            geo.addWidget(spin, 1)
+            geo.addWidget(QLabel(name), index // 2, index % 2 * 2)
+            geo.addWidget(spin, index // 2, index % 2 * 2 + 1)
             self.geo_fields.append(spin)
         form.addRow(self._label("POSIÇÃO E TAMANHO"))
         form.addRow(self.geo_box)
@@ -300,6 +306,9 @@ class InspectorPanel(QWidget):
         actions.addStretch(1)
         actions.addWidget(delete)
         form.addRow(actions)
+        for combo in (self.edge_type, self.start_arrow, self.end_arrow, self.routing, self.align):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(6)
         return w
 
     def _build_multi(self) -> QWidget:
@@ -329,6 +338,7 @@ class InspectorPanel(QWidget):
 
     def _toggle(self, text: str, tip: str, bit: int) -> QToolButton:
         button = QToolButton()
+        button.setObjectName("FormToggle")
         button.setText(text)
         button.setCheckable(True)
         button.setToolTip(tip)
@@ -360,7 +370,7 @@ class InspectorPanel(QWidget):
         is_member = parent is not None and is_stack_container(parent)
         self.title.setText(self.vm.describe(cell.id) or "Elemento")
         self.kind.setText(
-            "Ligação" if cell.edge else ("Membro de classe" if is_member else f"Forma: {cell.style.shape}")
+            "Ligação" if cell.edge else ("Membro de classe" if is_member else f"Forma: {self.vm.catalog.shape_name(cell.style)}")
         )
         inputs = self._all_inputs()
         for widget in inputs:
@@ -392,7 +402,7 @@ class InspectorPanel(QWidget):
         self.rounded.setChecked(style.flag("rounded"))
         if cell.geometry is not None:
             g = cell.geometry
-            for spin, value in zip(self.geo_fields, (g.x, g.y, g.width, g.height)):
+            for spin, value in zip(self.geo_fields, (g.x, g.y, g.width, g.height), strict=True):
                 spin.setValue(value)
         self.style_edit.setText(style.to_string())
         for widget in inputs:

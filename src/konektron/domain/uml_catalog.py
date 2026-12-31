@@ -6,15 +6,19 @@ no Konektron SE abre com a mesma aparência no draw.io (e vice-versa).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Literal
-
+from konektron.domain.catalog import (
+    MEMBER_HEIGHT,
+    ChildSpec,
+    DiagramType,
+    PaletteCategory,
+    PaletteEntry,
+)
+from konektron.domain.circuit_catalog import CIRCUIT_CATEGORIES, CIRCUIT_DIAGRAMS, CIRCUIT_ENTRIES
 from konektron.domain.exceptions import PaletteEntryNotFoundError
 from konektron.domain.layout import apply_stack_layout, is_stack_container
 from konektron.domain.model import Cell, DiagramPage, Geometry
+from konektron.domain.stencil import is_stencil
 from konektron.domain.style import Style
-
-Kind = Literal["vertex", "edge"]
 
 # --------------------------------------------------------------------------- estilos base
 CLASS_STYLE = (
@@ -44,53 +48,7 @@ BPMN_GATEWAY = (
     "shape=mxgraph.bpmn.gateway2;html=1;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;verticalAlign=top;"
     "align=center;perimeter=rhombusPerimeter;outlineConnect=0;outline=none;symbol=none;"
 )
-MEMBER_HEIGHT = 26.0
 SEPARATOR_HEIGHT = 8.0
-
-
-@dataclass(frozen=True, slots=True)
-class ChildSpec:
-    """Filho de um elemento composto (ex.: atributo de classe, ícone de componente)."""
-
-    style: str
-    value: str = ""
-    x: float = 0.0
-    y: float = 0.0
-    width: float = 0.0
-    height: float = MEMBER_HEIGHT
-
-
-@dataclass(frozen=True, slots=True)
-class PaletteEntry:
-    key: str
-    title: str
-    category: str
-    kind: Kind
-    style: str
-    value: str = ""
-    width: float = 120.0
-    height: float = 60.0
-    children: tuple[ChildSpec, ...] = field(default=())
-    keywords: str = ""
-
-    @property
-    def is_edge(self) -> bool:
-        return self.kind == "edge"
-
-
-@dataclass(frozen=True, slots=True)
-class PaletteCategory:
-    key: str
-    title: str
-
-
-@dataclass(frozen=True, slots=True)
-class DiagramType:
-    key: str
-    title: str
-    group: str
-    categories: tuple[str, ...]
-    description: str
 
 
 def _members(*rows: str, separator_after: int | None = None) -> tuple[ChildSpec, ...]:
@@ -130,6 +88,7 @@ CATEGORIES: tuple[PaletteCategory, ...] = (
     PaletteCategory("bpmn", "BPMN – Processos de Negócio"),
     PaletteCategory("dfd", "DFD – Fluxo de Dados"),
     PaletteCategory("ontologia", "Ontologia"),
+    *CIRCUIT_CATEGORIES,
 )
 
 # --------------------------------------------------------------------------- elementos
@@ -578,6 +537,7 @@ ENTRIES: tuple[PaletteEntry, ...] = (
        "disjointWith"),
     _E("ont.domain_range", "Domínio / imagem", "ontologia", "edge",
        "endArrow=open;endSize=10;dashed=1;dashPattern=1 4;html=1;rounded=0;", "domain"),
+    *CIRCUIT_ENTRIES,
 )
 
 DIAGRAM_TYPES: tuple[DiagramType, ...] = (
@@ -619,6 +579,7 @@ DIAGRAM_TYPES: tuple[DiagramType, ...] = (
                 ("bpmn", "anotacoes"), "Eventos, tarefas, gateways, piscinas e raias (BPMN 2.0)."),
     DiagramType("ontology", "Ontologia", "Conhecimento",
                 ("ontologia", "anotacoes"), "Conceitos, indivíduos, propriedades e relações (estilo OWL/RDF)."),
+    *CIRCUIT_DIAGRAMS,
 )
 UML_GROUPS = frozenset({"Estrutura", "Comportamento", "Interação"})
 
@@ -628,6 +589,7 @@ class UmlCatalog:
 
     def __init__(self, entries: tuple[PaletteEntry, ...] = ENTRIES) -> None:
         self._entries = {e.key: e for e in entries}
+        self._symbols: dict[str, str] | None = None
 
     def categories(self) -> tuple[PaletteCategory, ...]:
         return CATEGORIES
@@ -649,6 +611,16 @@ class UmlCatalog:
             return self._entries[key]
         except KeyError as exc:
             raise PaletteEntryNotFoundError(key) from exc
+
+    def shape_name(self, style: Style) -> str:
+        """Nome legível da forma: o título da paleta para os símbolos de circuito (stencils)."""
+        if not is_stencil(style.shape):
+            return style.shape
+        if self._symbols is None:
+            self._symbols = {}
+            for entry in self._entries.values():
+                self._symbols.setdefault(Style.parse(entry.style).shape, entry.title)
+        return self._symbols.get(style.shape, "símbolo personalizado")
 
     def search(self, text: str) -> list[PaletteEntry]:
         needle = text.strip().lower()
