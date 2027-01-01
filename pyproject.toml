@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "konektron-se"
-version = "1.2.0"
+version = "1.3.0"
 description = "Konektron SE (Konektron - software engineering): editor de diagramas draw.io e UML 2.2 com destaque do fluxo de conexões."
 readme = "README.md"
 requires-python = ">=3.12"
