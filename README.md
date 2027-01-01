@@ -32,7 +32,7 @@ visualmente desabilitado. As ligações do fluxo aparecem realçadas, com anima�
   restante do fluxo, e um clique em um item navega até ele.
 - **Paleta UML 2.2** com os **14 tipos de diagrama** (classes, objetos, pacotes, componentes, estrutura
   composta, implantação, perfil, casos de uso, atividades, máquina de estados, sequência, comunicação,
-  temporização e visão geral de interação). Tem busca, e você pode arrastar elementos para a área ou clicar
+  temporização e visão geral de interação). Os pacotes começam fechados; clique no título para abrir. Tem busca, e você pode arrastar elementos para a área ou clicar
   para adicionar.
 - **Outras notações**, todas compatíveis com o draw.io:
   - **MER (notação de Chen):** entidade, entidade fraca, relacionamento, relacionamento identificador,
@@ -61,6 +61,12 @@ visualmente desabilitado. As ligações do fluxo aparecem realçadas, com anima�
 
   Ao ligar dois símbolos, o fio encosta no pino mais próximo do clique. **Ctrl+R** gira o símbolo 90°.
   Exemplo pronto: `samples/exemplo_circuitos.drawio`.
+- **Planta baixa de imóveis**, na escala de 1 unidade = 1 cm: ambientes, paredes, pilares, escadas, rampa e
+  elevador; portas, janelas e vãos, que cobrem a parede onde são colocados; móveis; cozinha, banheiro e área de
+  serviço; pontos elétricos e hidráulicos com eletrodutos e tubulações; cotas, norte, escala gráfica e corte.
+  As medidas dos ambientes são no eixo das paredes, e **Ctrl+R** gira portas, janelas e móveis.
+- **Pacotes em XML:** *Arquivo → Importar pacotes* (Ctrl+Shift+I) adiciona à paleta elementos criados por você
+  ou por terceiros (veja [Pacotes de elementos](#pacotes-de-elementos-em-xml)).
 - **Exportação** (Ctrl+E) da página atual ou de todas em **PNG, JPG, JPEG e SVG**, com resolução de 1× a 4× e
   fundo transparente em PNG e SVG.
 - **Banco local:** guarda os arquivos recentes, o **histórico de versões** (uma versão é salva antes de cada
@@ -99,6 +105,32 @@ Copy-Item .env.example .env
 ```
 
 Para experimentar, use **Abrir exemplo** na tela inicial e clique em **Pedido** no diagrama de classes.
+
+## Pacotes de elementos em XML
+
+Em *Arquivo → Importar pacotes* (Ctrl+Shift+I), escolha um ou mais arquivos. Cada pacote vira um item na lista de
+pacotes da paleta e um tipo em *Novo diagrama*, e continua disponível nas próximas vezes que o app abrir. Exemplo
+pronto e comentado: `samples/pacote_jardim.xml`.
+
+```xml
+<konektron-package version="1" id="meu-pacote" title="Meu pacote" group="Grupo" description="Para que serve">
+  <category id="formas" title="Minhas formas">
+    <vertex id="caixa" title="Caixa" width="120" height="60" value="Texto" keywords="busca"
+            style="rounded=1;html=1;fillColor=#CCEBF5;strokeColor=#019BCD;"/>
+    <edge id="fluxo" title="Fluxo" style="html=1;endArrow=open;"/>
+  </category>
+</konektron-package>
+```
+
+- `id` e `title` são obrigatórios. Os ids aceitam letras minúsculas sem acento, números, ponto, hífen e sublinhado.
+- `style` é o estilo do draw.io (lá, *Editar estilo* mostra o de qualquer forma). `badge` é um texto curto mostrado
+  só no ícone da paleta.
+- Um `<vertex>` pode ter um `<shape>` (stencil do draw.io, com desenho próprio) e vários `<child>` (`x`, `y`,
+  `width`, `height`, `value`, `style`), que formam um elemento composto.
+- Importar um pacote com o mesmo `id` substitui o anterior, depois de confirmar. Os diagramas prontos não mudam.
+- As cópias ficam em `%APPDATA%\KonektronSE\packages`. Para remover um pacote, apague o arquivo dele e reabra o
+  app. O backup do banco não inclui essa pasta.
+- As bibliotecas do draw.io (`<mxlibrary>`) usam outro formato e não são aceitas.
 
 ## Banco de dados
 
@@ -165,8 +197,9 @@ src/konektron/
   domain/          Entidades e regras: Cell/DiagramPage/DiagramDocument, Style (value object),
                    FlowAnalyzer (fluxo), stack layout de classes, catálogo UML 2.2,
                    interfaces de repositório e UnitOfWork. Não depende de UI nem de banco.
-  application/     Services (casos de uso): DocumentService, HistoryService, SettingsService, BackupService.
-  infrastructure/  DrawioCodec (.drawio/.xml/.svg), SQLAlchemy (SQLite/PostgreSQL), Alembic, config (.env).
+  application/     Services (casos de uso): DocumentService, HistoryService, SettingsService,
+                   PackageService, BackupService.
+  infrastructure/  DrawioCodec (.drawio/.xml/.svg), pacotes em XML, SQLAlchemy (SQLite/PostgreSQL), Alembic, config (.env).
   ui/              PySide6: ViewModel com desfazer (QUndoStack/memento), cena e itens do diagrama
                    (Strategy de formas), paleta, painéis, tema (design tokens + QSS único).
   assets/          Logo, ícone do app, ícones Bootstrap (MIT) e fonte Roboto (Apache 2.0).

@@ -25,6 +25,7 @@ class AppConfig:
     db_name: str
     db_user: str
     db_password: str
+    packages_dir: Path
     log_dir: Path
     log_level: str
 
@@ -63,6 +64,7 @@ def load_config(env_file: Path | None = None) -> AppConfig:
         db_name=os.getenv("DB_NAME", "konektron_db"),
         db_user=os.getenv("DB_USER", "konektron_app"),
         db_password=os.getenv("DB_PASSWORD", ""),
+        packages_dir=data_dir / "packages",
         log_dir=Path(user_log_dir(APP_NAME, appauthor=False)),
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
     )

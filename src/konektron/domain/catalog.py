@@ -53,3 +53,13 @@ class DiagramType:
     group: str
     categories: tuple[str, ...]
     description: str
+
+
+@dataclass(frozen=True, slots=True)
+class PalettePackage:
+    """Pacote importado: um tipo de diagrama com as próprias categorias e elementos."""
+
+    id: str
+    diagram: DiagramType
+    categories: tuple[PaletteCategory, ...]
+    entries: tuple[PaletteEntry, ...]

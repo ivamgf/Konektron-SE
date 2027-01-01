@@ -32,7 +32,8 @@ REASONS = {"autosave": "Automática", "before_save": "Antes de salvar", "manual"
 
 
 class NewDiagramDialog(QDialog):
-    """Escolha entre os 14 diagramas da UML 2.2, MER, DER, DFD, BPMN, ontologia e circuitos."""
+    """Escolha entre os 14 diagramas da UML 2.2, MER, DER, DFD, BPMN, ontologia, circuitos, planta baixa e
+    pacotes importados."""
 
     def __init__(self, catalog: UmlCatalog, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -250,11 +251,12 @@ SHORTCUTS = [
     ("Ctrl+N", "Novo diagrama"),
     ("Ctrl+O", "Abrir um ou vários arquivos"),
     ("Ctrl+I", "Importar um ou vários arquivos XML"),
+    ("Ctrl+Shift+I", "Importar pacotes de elementos (XML)"),
     ("Ctrl+Tab / Ctrl+Shift+Tab", "Próximo diagrama / anterior"),
     ("Ctrl+W", "Fechar o diagrama atual"),
     ("Ctrl+S / Ctrl+Shift+S", "Salvar / Salvar como"),
     ("Ctrl+E", "Exportar como PNG, JPG, JPEG ou SVG"),
-    ("Ctrl+R", "Girar símbolo de circuito 90°"),
+    ("Ctrl+R", "Girar símbolo 90°"),
     ("Ctrl+Z / Ctrl+Y", "Desfazer / Refazer"),
     ("Delete", "Excluir seleção"),
     ("Ctrl+D", "Duplicar"),

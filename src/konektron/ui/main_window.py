@@ -37,8 +37,11 @@ from konektron.application.services import (
     DocumentService,
     HistoryService,
     OpenedDocument,
+    PackageService,
     SettingsService,
 )
+from konektron.domain.catalog import PalettePackage
+from konektron.domain.exceptions import KonektronError
 from konektron.domain.flow import FlowMode, FlowResult
 from konektron.domain.layout import is_stack_container
 from konektron.domain.model import DiagramDocument
@@ -62,6 +65,7 @@ log = logging.getLogger(__name__)
 QUEUED = Qt.ConnectionType.QueuedConnection
 AUTOSAVE_MS = 120_000
 FILE_FILTER = "Diagramas draw.io (*.drawio *.xml *.dio *.svg);;Todos os arquivos (*)"
+PACKAGE_FILTER = "Pacotes de elementos (*.xml)"
 XML_FILTER = "Arquivos XML do draw.io (*.xml);;Diagramas draw.io (*.drawio *.xml *.dio *.svg)"
 
 
@@ -74,6 +78,7 @@ class AppContext:
     backup: BackupService
     catalog: UmlCatalog
     theme: ThemeManager
+    packages: PackageService
 
 
 class MainWindow(QMainWindow):
@@ -205,10 +210,12 @@ class MainWindow(QMainWindow):
     def _build_actions(self) -> None:
         vm = self.vm
         sel = lambda: list(vm.selection)  # noqa: E731
-        self.a_new = self._act("Novo diagrama…", self.new_document, QKeySequence.StandardKey.New, "Novo diagrama (UML, dados, processos, ontologia e circuitos)")
+        self.a_new = self._act("Novo diagrama…", self.new_document, QKeySequence.StandardKey.New, "Novo diagrama (UML, dados, processos, ontologia, circuitos e planta baixa)")
         self.a_open = self._act("Abrir…", self.open_dialog, QKeySequence.StandardKey.Open, "Abrir um ou vários arquivos draw.io")
         self.a_import = self._act("Importar XML…", self.import_dialog, "Ctrl+I",
                                   "Importar um ou vários arquivos XML do draw.io")
+        self.a_import_packages = self._act("Importar pacotes…", self.import_packages, "Ctrl+Shift+I",
+                                           "Adicionar à paleta pacotes de elementos em XML")
         self.a_sample = self._act("Abrir exemplo", self.open_sample)
         self.a_save = self._act("Salvar", self.save, QKeySequence.StandardKey.Save)
         self.a_save_as = self._act("Salvar como…", self.save_as, "Ctrl+Shift+S")
@@ -235,7 +242,7 @@ class MainWindow(QMainWindow):
         self.a_add_attr = self._act("Adicionar atributo", lambda: self._add_member(False))
         self.a_add_op = self._act("Adicionar método", lambda: self._add_member(True))
         self.a_reverse = self._act("Inverter direção da ligação", lambda: vm.reverse_edges(sel()))
-        self.a_rotate = self._act("Girar 90°", lambda: vm.rotate(sel()), "Ctrl+R", "Girar símbolo de circuito 90°")
+        self.a_rotate = self._act("Girar 90°", lambda: vm.rotate(sel()), "Ctrl+R", "Girar símbolo 90°")
         self.a_escape = self._act("Cancelar", self.escape, "Esc")
         self.view.addAction(self.a_escape)
         self.a_escape.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -268,7 +275,7 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         bar = self.menuBar()
         m_file = bar.addMenu("&Arquivo")
-        m_file.addActions([self.a_new, self.a_open, self.a_import, self.a_sample])
+        m_file.addActions([self.a_new, self.a_open, self.a_import, self.a_import_packages, self.a_sample])
         self.m_recent = m_file.addMenu("Abrir recente")
         m_file.addSeparator()
         m_file.addActions([self.a_save, self.a_save_as, self.a_export])
@@ -705,6 +712,52 @@ class MainWindow(QMainWindow):
     def import_dialog(self) -> None:
         self._choose_files("Importar arquivos XML", XML_FILTER)
 
+    def import_packages(self) -> None:
+        """Adiciona à paleta os pacotes escolhidos; eles continuam disponíveis nas próximas vezes."""
+        start = self.ctx.settings.get(SettingsService.LAST_DIR, str(Path.home()))
+        names, _ = QFileDialog.getOpenFileNames(self, "Importar pacotes de elementos", start, PACKAGE_FILTER)
+        if not names:
+            return
+        paths = [Path(name) for name in names]
+        self.ctx.settings.set(SettingsService.LAST_DIR, str(paths[0].parent))
+        imported: list[PalettePackage] = []
+        failures: list[tuple[Path, Exception]] = []
+        for path in paths:
+            try:
+                package = self.ctx.packages.read(path)
+                if self.ctx.packages.is_installed(package) and not self._confirm_replace_package(package):
+                    continue
+                self.ctx.packages.install(package, path)
+                imported.append(package)
+            except (KonektronError, OSError) as exc:
+                log.warning("Não foi possível importar o pacote %s", path, exc_info=True)
+                failures.append((path, exc))
+        if imported:
+            self._show_imported(imported)
+        if failures:
+            self._report_failures("Não foi possível importar", failures)
+
+    def _show_imported(self, packages: list[PalettePackage]) -> None:
+        self.vm.cancel_connect()  # a ligação escolhida pode ter sido substituída
+        self.palette.reload()
+        self.inspector.reload_edge_types()
+        if self.vm.has_document:
+            self.palette.focus_categories(packages[-1].diagram.categories)
+        if len(packages) == 1:
+            package = packages[0]
+            text = f"Pacote “{package.diagram.title}” importado ({len(package.entries)} elementos)."
+        else:
+            text = f"{len(packages)} pacotes importados."
+        self.toast.show_message(text, "success")
+
+    def _confirm_replace_package(self, package: PalettePackage) -> bool:
+        answer = QMessageBox.question(
+            self, "Substituir pacote",
+            f"O pacote “{package.diagram.title}” ({package.id}) já foi importado. Substituir pela versão do arquivo?"
+            "\n\nOs diagramas que já usam os elementos não mudam.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
     def _choose_files(self, title: str, file_filter: str) -> None:
         start = self.ctx.settings.get(SettingsService.LAST_DIR, str(Path.home()))
         paths, _ = QFileDialog.getOpenFileNames(self, title, start, file_filter)
@@ -734,12 +787,12 @@ class MainWindow(QMainWindow):
                 if item.path is not None and self.vm.session_for(item.path) is None:
                     self.vm.load(item, activate=False)
             if opened:
-                self.palette.expand_all()
+                self.palette.show_all_packages()
                 self._show_path(opened[0].path)
                 self._announce_opened(opened)
             self.refresh_recent()
             if failures:
-                self._report_open_failures(failures)
+                self._report_failures("Não foi possível abrir", failures)
 
         def failed(error: BaseException) -> None:
             self.statusBar().clearMessage()
@@ -763,17 +816,17 @@ class MainWindow(QMainWindow):
         if item.read_only_format:
             self.toast.show_message("Arquivo .svg: ao salvar, será criado um .drawio.", "info", 4000)
 
-    def _report_open_failures(self, failures: list[tuple[Path, Exception]]) -> None:
+    def _report_failures(self, title: str, failures: list[tuple[Path, Exception]]) -> None:
         lines = [f"{path.name}: {'arquivo não encontrado.' if isinstance(error, FileNotFoundError) else error}"
                  for path, error in failures[:10]]
         if len(failures) > 10:
             lines.append(f"… e mais {len(failures) - 10}.")
-        QMessageBox.warning(self, "Não foi possível abrir", "\n\n".join(lines))
+        QMessageBox.warning(self, title, "\n\n".join(lines))
 
     def open_sample(self) -> None:
         text = resources.files("konektron.assets").joinpath("exemplo_konektron.drawio").read_text(encoding="utf-8")
         self.vm.load(self.ctx.documents.from_text(text))
-        self.palette.expand_all()
+        self.palette.show_all_packages()
         self.toast.show_message("Exemplo aberto. Clique em uma classe para ver o fluxo de conexões.", "success", 4500)
 
     def save(self, synchronous: bool = False) -> bool:
@@ -1131,7 +1184,7 @@ class MainWindow(QMainWindow):
             f"Sobre o {APP_DISPLAY_NAME}",
             f"<h3>{APP_DISPLAY_NAME} {APP_VERSION}</h3>"
             f"<p>{APP_FULL_NAME}</p>"
-            "<p>Abre e edita diagramas do draw.io e cria diagramas UML 2.2, de dados, de processos e de "
-            "circuitos, destacando o fluxo de objetos conectados ao elemento selecionado.</p>"
+            "<p>Abre e edita diagramas do draw.io e cria diagramas UML 2.2, de dados, de processos, de "
+            "circuitos e plantas baixas, destacando o fluxo de objetos conectados ao elemento selecionado.</p>"
             f"<p><b>Banco de dados:</b> {self.ctx.config.describe_database()}</p>",
         )
