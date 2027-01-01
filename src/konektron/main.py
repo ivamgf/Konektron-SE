@@ -55,11 +55,18 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtGui import QFont
     from PySide6.QtWidgets import QApplication, QMessageBox
 
-    from konektron.application.services import BackupService, DocumentService, HistoryService, SettingsService
+    from konektron.application.services import (
+        BackupService,
+        DocumentService,
+        HistoryService,
+        PackageService,
+        SettingsService,
+    )
     from konektron.domain.exceptions import DatabaseUnavailableError
     from konektron.domain.uml_catalog import UmlCatalog
     from konektron.infrastructure.database import DatabaseFactory, backup_sqlite
     from konektron.infrastructure.drawio_codec import DrawioCodec
+    from konektron.infrastructure.package_codec import PackageFolder
     from konektron.infrastructure.sql_repositories import SqlUnitOfWork
     from konektron.ui.icons import app_icon, load_fonts
     from konektron.ui.main_window import AppContext, MainWindow
@@ -102,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     uow_factory = lambda: SqlUnitOfWork(session_factory)  # noqa: E731
     codec = DrawioCodec()
     catalog = UmlCatalog()
+    packages = PackageService(catalog, PackageFolder(config.packages_dir))
+    unreadable = packages.load_installed()
     history = HistoryService(codec, uow_factory)
     documents = DocumentService(codec, uow_factory, history, catalog)
     settings = SettingsService(uow_factory)
@@ -109,8 +118,11 @@ def main(argv: list[str] | None = None) -> int:
     theme = ThemeManager(app)
     theme.apply(settings.theme())
 
-    window = MainWindow(AppContext(config, documents, history, settings, backup, catalog, theme))
+    window = MainWindow(AppContext(config, documents, history, settings, backup, catalog, theme, packages))
     window.show()
+    if unreadable:
+        names = ", ".join(path.name for path in unreadable)
+        window.toast.show_message(f"Pacotes importados que não puderam ser carregados: {names}", "error", 6000)
     files = [Path(a) for a in argv[1:] if not a.startswith("-")]
     if files:
         window.open_paths(files)

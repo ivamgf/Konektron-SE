@@ -53,7 +53,8 @@ class WelcomePage(QWidget):
         title.setObjectName("HeroTitle")
         subtitle = QLabel(
             "UML 2.2, MER, DER, BPMN, DFD e ontologias. Circuitos eletrônicos, lógicos e quânticos, "
-            "microprocessadores, SoC, layout e die shot — com o fluxo de conexões em destaque.")
+            "microprocessadores, SoC, layout e die shot. Planta baixa de imóveis. "
+            "Tudo com o fluxo de conexões em destaque.")
         subtitle.setWordWrap(True)
         subtitle.setObjectName("HeroSubtitle")
 

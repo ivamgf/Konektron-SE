@@ -163,10 +163,7 @@ class InspectorPanel(QWidget):
         edge_form.setContentsMargins(0, 0, 0, 0)
         edge_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         self.edge_type = QComboBox()
-        self.edge_type.addItem("— escolher —", "")
-        for entry in self.vm.catalog.entries():
-            if entry.is_edge:
-                self.edge_type.addItem(f"{entry.title}", entry.key)
+        self.reload_edge_types()
         self.edge_type.activated.connect(self._apply_edge_type)
         self.start_arrow = QComboBox()
         self.end_arrow = QComboBox()
@@ -310,6 +307,14 @@ class InspectorPanel(QWidget):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(6)
         return w
+
+    def reload_edge_types(self) -> None:
+        """Ligações do catálogo (muda ao importar pacotes)."""
+        self.edge_type.clear()
+        self.edge_type.addItem("— escolher —", "")
+        for entry in self.vm.catalog.entries():
+            if entry.is_edge:
+                self.edge_type.addItem(entry.title, entry.key)
 
     def _build_multi(self) -> QWidget:
         w = QWidget()

@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+from konektron.domain.catalog import PalettePackage
 from konektron.domain.exceptions import SnapshotNotFoundError
 from konektron.domain.flow import FlowMode
 from konektron.domain.model import DiagramDocument
@@ -201,6 +202,42 @@ class SettingsService:
 
     def flow_enabled(self) -> bool:
         return self.get(self.FLOW_ENABLED, "1") == "1"
+
+
+class PackageStore(Protocol):
+    def read(self, path: Path) -> PalettePackage: ...
+    def save(self, package: PalettePackage, source: Path) -> None: ...
+    def installed(self) -> list[Path]: ...
+
+
+class PackageService:
+    """Importa pacotes de elementos (XML) e os recarrega ao abrir o app."""
+
+    def __init__(self, catalog: UmlCatalog, store: PackageStore) -> None:
+        self._catalog = catalog
+        self._store = store
+
+    def load_installed(self) -> list[Path]:
+        """Carrega os pacotes já importados. Retorna os que não puderam ser lidos."""
+        failures: list[Path] = []
+        for path in self._store.installed():
+            try:
+                self._catalog.install(self._store.read(path))
+            except Exception:  # noqa: BLE001 - um pacote com problema não impede o app de abrir
+                log.warning("Não foi possível carregar o pacote %s", path, exc_info=True)
+                failures.append(path)
+        return failures
+
+    def read(self, path: Path) -> PalettePackage:
+        return self._store.read(path)
+
+    def is_installed(self, package: PalettePackage) -> bool:
+        return self._catalog.has_package(package.id)
+
+    def install(self, package: PalettePackage, source: Path) -> None:
+        self._store.save(package, source)
+        self._catalog.install(package)
+        log.info("Pacote importado: %s (%d elementos)", package.id, len(package.entries))
 
 
 class BackupService:

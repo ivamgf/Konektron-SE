@@ -19,6 +19,10 @@ class UnsupportedFileError(KonektronError):
     """O tipo de arquivo não é suportado."""
 
 
+class InvalidPackageError(KonektronError):
+    """O arquivo não é um pacote de elementos válido."""
+
+
 class PaletteEntryNotFoundError(KonektronError):
     def __init__(self, key: str) -> None:
         super().__init__(f"Elemento de paleta não encontrado: {key}")

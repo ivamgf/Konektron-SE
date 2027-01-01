@@ -17,6 +17,7 @@ from konektron.application.services import (  # noqa: E402
     BackupService,
     DocumentService,
     HistoryService,
+    PackageService,
     SettingsService,
 )
 from konektron.domain.flow import FlowMode  # noqa: E402
@@ -24,6 +25,7 @@ from konektron.domain.uml_catalog import UmlCatalog  # noqa: E402
 from konektron.infrastructure.config import load_config  # noqa: E402
 from konektron.infrastructure.database import DatabaseFactory, backup_sqlite  # noqa: E402
 from konektron.infrastructure.drawio_codec import DrawioCodec  # noqa: E402
+from konektron.infrastructure.package_codec import PackageFolder  # noqa: E402
 from konektron.infrastructure.sql_repositories import SqlUnitOfWork  # noqa: E402
 from konektron.ui.canvas.items import FlowState  # noqa: E402
 
@@ -47,7 +49,8 @@ def window(qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ign
     theme = ThemeManager(QApplication.instance())
     theme.apply("light")
     ctx = AppContext(config, documents, history, SettingsService(uow),
-                     BackupService(lambda dest: backup_sqlite(engine, dest)), catalog, theme)
+                     BackupService(lambda dest: backup_sqlite(engine, dest)), catalog, theme,
+                     PackageService(catalog, PackageFolder(tmp_path / "packages")))
     # Sem janelas modais nos testes (na plataforma offscreen elas esperariam um clique para sempre).
     monkeypatch.setattr(MainWindow, "maybe_save", lambda self: True)
     for name in ("warning", "critical", "information", "about"):

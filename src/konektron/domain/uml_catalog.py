@@ -12,9 +12,11 @@ from konektron.domain.catalog import (
     DiagramType,
     PaletteCategory,
     PaletteEntry,
+    PalettePackage,
 )
 from konektron.domain.circuit_catalog import CIRCUIT_CATEGORIES, CIRCUIT_DIAGRAMS, CIRCUIT_ENTRIES
 from konektron.domain.exceptions import PaletteEntryNotFoundError
+from konektron.domain.floorplan_catalog import FLOORPLAN_CATEGORIES, FLOORPLAN_DIAGRAMS, FLOORPLAN_ENTRIES
 from konektron.domain.layout import apply_stack_layout, is_stack_container
 from konektron.domain.model import Cell, DiagramPage, Geometry
 from konektron.domain.stencil import is_stencil
@@ -89,6 +91,7 @@ CATEGORIES: tuple[PaletteCategory, ...] = (
     PaletteCategory("dfd", "DFD – Fluxo de Dados"),
     PaletteCategory("ontologia", "Ontologia"),
     *CIRCUIT_CATEGORIES,
+    *FLOORPLAN_CATEGORIES,
 )
 
 # --------------------------------------------------------------------------- elementos
@@ -538,6 +541,7 @@ ENTRIES: tuple[PaletteEntry, ...] = (
     _E("ont.domain_range", "Domínio / imagem", "ontologia", "edge",
        "endArrow=open;endSize=10;dashed=1;dashPattern=1 4;html=1;rounded=0;", "domain"),
     *CIRCUIT_ENTRIES,
+    *FLOORPLAN_ENTRIES,
 )
 
 DIAGRAM_TYPES: tuple[DiagramType, ...] = (
@@ -580,25 +584,42 @@ DIAGRAM_TYPES: tuple[DiagramType, ...] = (
     DiagramType("ontology", "Ontologia", "Conhecimento",
                 ("ontologia", "anotacoes"), "Conceitos, indivíduos, propriedades e relações (estilo OWL/RDF)."),
     *CIRCUIT_DIAGRAMS,
+    *FLOORPLAN_DIAGRAMS,
 )
 UML_GROUPS = frozenset({"Estrutura", "Comportamento", "Interação"})
 
 
 class UmlCatalog:
-    """Consulta e instancia elementos da paleta UML 2.2."""
+    """Consulta e instancia elementos da paleta: os pacotes do app e os importados."""
 
     def __init__(self, entries: tuple[PaletteEntry, ...] = ENTRIES) -> None:
         self._entries = {e.key: e for e in entries}
+        self._packages: dict[str, PalettePackage] = {}
         self._symbols: dict[str, str] | None = None
 
+    # ------------------------------------------------------------------ pacotes importados
+    def has_package(self, package_id: str) -> bool:
+        return package_id in self._packages
+
+    def install(self, package: PalettePackage) -> None:
+        """Adiciona o pacote; se já houver um com o mesmo id, substitui."""
+        previous = self._packages.get(package.id)
+        for entry in previous.entries if previous else ():
+            self._entries.pop(entry.key, None)
+        self._packages[package.id] = package
+        self._entries.update((e.key, e) for e in package.entries)
+        self._symbols = None
+
+    # ------------------------------------------------------------------ consulta
     def categories(self) -> tuple[PaletteCategory, ...]:
-        return CATEGORIES
+        return (*CATEGORIES, *(c for p in self._packages.values() for c in p.categories))
 
     def diagram_types(self) -> tuple[DiagramType, ...]:
-        return DIAGRAM_TYPES
+        imported = sorted((p.diagram for p in self._packages.values()), key=lambda d: d.group)  # grupos juntos
+        return (*DIAGRAM_TYPES, *imported)
 
     def diagram_type(self, key: str) -> DiagramType:
-        for diagram_type in DIAGRAM_TYPES:
+        for diagram_type in self.diagram_types():
             if diagram_type.key == key:
                 return diagram_type
         raise PaletteEntryNotFoundError(key)

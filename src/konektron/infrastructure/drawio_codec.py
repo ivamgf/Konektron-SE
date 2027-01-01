@@ -29,6 +29,16 @@ _GEO_KNOWN = frozenset({"x", "y", "width", "height", "relative", "as"})
 _WRAPPER_TAGS = frozenset({"UserObject", "object"})
 SUPPORTED_SUFFIXES = (".drawio", ".xml", ".dio", ".svg")
 APP_HOST = "Konektron SE"
+PACKAGE_TAG = "konektron-package"  # pacotes de elementos (package_codec.py)
+
+
+def decode_text(data: bytes) -> str:
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", errors="replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
 
 
 class DrawioCodec:
@@ -38,14 +48,7 @@ class DrawioCodec:
     def read(self, path: Path) -> DiagramDocument:
         if path.suffix.lower() not in SUPPORTED_SUFFIXES:
             raise UnsupportedFileError(f"Tipo de arquivo não suportado: {path.suffix}")
-        data = path.read_bytes()
-        if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-            return self.loads(data.decode("utf-16", errors="replace"))
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            text = data.decode("latin-1")
-        return self.loads(text)
+        return self.loads(decode_text(path.read_bytes()))
 
     def write(self, document: DiagramDocument, path: Path) -> None:
         data = self.dumps(document)
@@ -70,6 +73,8 @@ class DrawioCodec:
             return self.loads(content)
         if tag == "mxGraphModel":
             return DiagramDocument([self._parse_model(root, "page-1", "Página-1", {})])
+        if tag == PACKAGE_TAG:
+            raise InvalidDiagramError("Este XML é um pacote de elementos. Use Arquivo → Importar pacotes.")
         if tag != "mxfile":
             raise InvalidDiagramError(f"Este XML não é um diagrama do draw.io (elemento raiz <{tag}>).")
 

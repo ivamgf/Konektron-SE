@@ -57,6 +57,7 @@ Source: "..\dist\KonektronSE\*"; DestDir: "{app}"; Excludes: ".env"; Flags: igno
 Source: "..\.env.example"; DestDir: "{app}"; DestName: ".env"; Flags: onlyifdoesntexist
 Source: "..\samples\exemplo_konektron.drawio"; DestDir: "{app}\exemplos"; Flags: ignoreversion
 Source: "..\samples\exemplo_circuitos.drawio"; DestDir: "{app}\exemplos"; Flags: ignoreversion
+Source: "..\samples\pacote_jardim.xml"; DestDir: "{app}\exemplos"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "{#AppUserModelID}"

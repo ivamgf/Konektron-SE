@@ -94,11 +94,12 @@ class CategorySection(QWidget):
         self.header.setIconSize(QSize(12, 12))
         self.header.setToolTip(category.title)
         self.header.setCheckable(True)
-        self.header.setChecked(True)
+        self.header.setChecked(False)  # os pacotes sempre começam fechados
         self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.header.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.header.toggled.connect(self.set_expanded)
         self.body = QWidget(self)
+        self.body.hide()
         self.grid = QGridLayout(self.body)
         self.grid.setContentsMargins(6, 0, 6, 8)
         self.grid.setSpacing(4)
@@ -114,6 +115,10 @@ class CategorySection(QWidget):
         index = len(self.tiles)
         self.tiles.append(tile)
         self.grid.addWidget(tile, index // COLUMNS, index % COLUMNS)
+
+    @property
+    def expanded(self) -> bool:
+        return self.header.isChecked()
 
     def set_expanded(self, expanded: bool) -> None:
         self.header.blockSignals(True)
@@ -153,13 +158,6 @@ class PaletteWidget(QWidget):
         self.package = QComboBox(self)
         self.package.setAccessibleName("Pacote de elementos")
         self.package.setToolTip("Mostra só os elementos do tipo de diagrama escolhido")
-        self.package.addItem("Todos os pacotes", ())
-        group = ""
-        for diagram in catalog.diagram_types():
-            if diagram.group != group:
-                group = diagram.group
-                self.package.insertSeparator(self.package.count())
-            self.package.addItem(diagram.title, diagram.categories)
         self.package.setMaxVisibleItems(24)
         self.package.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.package.currentIndexChanged.connect(self._on_package)
@@ -175,16 +173,10 @@ class PaletteWidget(QWidget):
         self._sections_layout.setSpacing(2)
         self.sections: dict[str, CategorySection] = {}
         self._tiles: list[PaletteTile] = []
-        for category in catalog.categories():
-            section = CategorySection(category, container)
-            for entry in catalog.entries(category.key):
-                tile = PaletteTile(entry, self._render_icon, section.body)
-                tile.activated.connect(self._on_tile_activated)
-                section.add_tile(tile)
-                self._tiles.append(tile)
-            self.sections[category.key] = section
-            self._sections_layout.addWidget(section)
+        self._before_search: dict[str, bool] | None = None  # seções abertas antes de buscar
         self._sections_layout.addStretch(1)
+        self._container = container
+        self._populate()
 
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
@@ -200,6 +192,45 @@ class PaletteWidget(QWidget):
         layout.addWidget(self._empty)
         layout.addWidget(scroll, 1)
         self.setMinimumWidth(COLUMNS * (TILE_SIZE.width() + 4) + 36)
+
+    def _populate(self) -> None:
+        self.package.blockSignals(True)  # sem filtrar antes de as seções existirem
+        self.package.clear()
+        self.package.addItem("Todos os pacotes", ())
+        group = ""
+        for diagram in self._catalog.diagram_types():
+            if diagram.group != group:
+                group = diagram.group
+                self.package.insertSeparator(self.package.count())
+            self.package.addItem(diagram.title, diagram.categories)
+        self.package.blockSignals(False)
+        for position, category in enumerate(self._catalog.categories()):
+            section = CategorySection(category, self._container)
+            for entry in self._catalog.entries(category.key):
+                tile = PaletteTile(entry, self._render_icon, section.body)
+                tile.activated.connect(self._on_tile_activated)
+                section.add_tile(tile)
+                self._tiles.append(tile)
+            self.sections[category.key] = section
+            self._sections_layout.insertWidget(position, section)
+
+    def reload(self) -> None:
+        """Refaz a paleta depois de importar pacotes, mantendo o que estava aberto e escolhido."""
+        expanded = {key for key, section in self.sections.items() if section.expanded}
+        selected = self.package.currentText()
+        for section in self.sections.values():
+            self._sections_layout.removeWidget(section)
+            section.hide()
+            section.deleteLater()
+        self.sections.clear()
+        self._tiles.clear()
+        self._populate()
+        self.package.blockSignals(True)
+        self.package.setCurrentIndex(max(self.package.findText(selected), 0))
+        self.package.blockSignals(False)
+        for key in expanded & self.sections.keys():
+            self.sections[key].set_expanded(True)
+        self._arrange()
 
     def _render_icon(self, entry: PaletteEntry) -> QIcon:
         dark = self._tokens["surface"] != self._tokens["page_bg"]
@@ -226,27 +257,40 @@ class PaletteWidget(QWidget):
         index = next((i for i in range(self.package.count()) if self.package.itemData(i) == keys), 0)
         self.package.setCurrentIndex(index)
         self._filter(self.search.text())
-        for key, section in self.sections.items():
-            section.set_expanded(key in keys)
+        for key in self.sections:
+            self._set_open(key, key in keys)
+
+    def _set_open(self, key: str, expanded: bool) -> None:
+        self.sections[key].set_expanded(expanded)
+        if self._before_search is not None:
+            self._before_search[key] = expanded
 
     def _on_package(self, _index: int) -> None:
+        self._arrange()
+        for key in self.package.currentData() or ():
+            self._set_open(key, True)
+
+    def _arrange(self) -> None:
         package = self.package.currentData() or ()
         order = [*package, *(key for key in self.sections if key not in package)]
         for position, key in enumerate(order):  # o pacote escolhido aparece primeiro, na ordem dele
             self._sections_layout.insertWidget(position, self.sections[key])
         self._filter(self.search.text())
-        for key in self.package.currentData() or ():
-            self.sections[key].set_expanded(True)
 
-    def expand_all(self) -> None:
+    def show_all_packages(self) -> None:
+        """Volta para "Todos os pacotes" sem abrir nenhuma seção."""
         self.package.setCurrentIndex(0)
-        for section in self.sections.values():
-            section.set_expanded(True)
 
     def _filter(self, text: str) -> None:
         text = text.strip()
         keys = {e.key for e in self._catalog.search(text)} if text else None
         package = self.package.currentData() or ()
+        if text and self._before_search is None:
+            self._before_search = {key: section.expanded for key, section in self.sections.items()}
+        elif not text and self._before_search is not None:  # fim da busca: fecha o que ela abriu
+            before, self._before_search = self._before_search, None
+            for key, section in self.sections.items():
+                section.set_expanded(before.get(key, False))
         any_visible = False
         for section in self.sections.values():
             visible = section.apply_filter(keys)
